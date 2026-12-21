@@ -5,7 +5,9 @@ import { fileURLToPath } from "node:url";
 import {
   RtingsError,
   buildComparison,
+  fetchBatchPrices,
   fetchReview,
+  normalizePricing,
   normalizeReview,
   resolveProductInput,
   searchProducts,
@@ -146,10 +148,32 @@ export function createServer() {
           fetchReview(resolvedB.productId, { silo: resolvedB.silo, cookie }),
         ]);
 
-        const comparison = buildComparison(
-          normalizeReview(rawA),
-          normalizeReview(rawB)
-        );
+        const normA = normalizeReview(rawA);
+        const normB = normalizeReview(rawB);
+
+        let pricingA = normalizePricing(normA.product, null);
+        let pricingB = normalizePricing(normB.product, null);
+        try {
+          const priceMap = await fetchBatchPrices(
+            [normA.product.id, normB.product.id],
+            { countryId: "2", cookie }
+          );
+          pricingA = normalizePricing(
+            normA.product,
+            priceMap.get(normA.product.id)
+          );
+          pricingB = normalizePricing(
+            normB.product,
+            priceMap.get(normB.product.id)
+          );
+        } catch (priceErr) {
+          console.warn("Pricing fetch skipped:", priceErr?.message || priceErr);
+        }
+
+        const comparison = buildComparison(normA, normB, {
+          pricingA,
+          pricingB,
+        });
         sendJson(res, 200, comparison);
         return;
       }

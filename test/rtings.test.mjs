@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildComparison, normalizeReview } from "../lib/rtings.mjs";
+import {
+  buildComparison,
+  normalizePricing,
+  normalizeReview,
+} from "../lib/rtings.mjs";
 import {
   computeOverallRating,
   getScoreTier,
@@ -394,4 +398,131 @@ test("normalizeReview & buildComparison prefer official scores and estimate lock
   });
   assert.equal(fallbackOverall.score, 6.8);
   assert.equal(fallbackOverall.isEstimated, true);
+});
+
+test("normalizePricing summarizes reviewed price, range, variants, and retailers", () => {
+  const product = {
+    id: "132977",
+    reviewedSkuId: "16574",
+    priceBrackets: ["Under $1,500", "Under $2,000"],
+    variantSkus: [
+      { id: "16571", name: "OLED42C6PUA", variation: '42"' },
+      { id: "16572", name: "OLED48C6PUA", variation: '48"' },
+      { id: "16574", name: "OLED65C6PUA", variation: '65"' },
+    ],
+  };
+
+  const pricing = normalizePricing(product, {
+    skuPrices: [
+      {
+        sku_id: "16574",
+        price: 1289.99,
+        availability: "amazon",
+        ecommerce: { name: "Amazon" },
+        tracking: { url: "https://www.amazon.com/dp/example65" },
+      },
+      {
+        sku_id: "16571",
+        price: 1099.99,
+        availability: "amazon",
+        ecommerce: { name: "Amazon" },
+        tracking: { url: "https://www.amazon.com/dp/example42" },
+      },
+      {
+        sku_id: "16572",
+        price: 848.99,
+        availability: "third_party",
+        ecommerce: { name: "Amazon" },
+        tracking: { url: "https://www.amazon.com/dp/example48" },
+      },
+    ],
+    storePrices: [
+      {
+        sku_id: "16574",
+        price: 1499.99,
+        availability: "in_stock",
+        ecommerce: { name: "Best Buy" },
+        tracking: { url: "https://www.bestbuy.com/example" },
+      },
+      {
+        sku_id: "16574",
+        price: 1289.99,
+        availability: "amazon",
+        ecommerce: { name: "Amazon" },
+        tracking: { url: "https://www.amazon.com/dp/example65" },
+      },
+      {
+        sku_id: "16574",
+        price: null,
+        availability: "no_link",
+        ecommerce: { name: "Target" },
+        tracking: { url: "https://www.target.com/search" },
+      },
+    ],
+  });
+
+  assert.equal(pricing.currency, "USD");
+  assert.equal(pricing.reviewedPrice, 1289.99);
+  assert.equal(pricing.reviewedVariation, '65"');
+  assert.equal(pricing.typicalPrice, 1289.99);
+  assert.equal(pricing.typicalStore, "Amazon");
+  assert.equal(pricing.minPrice, 848.99);
+  assert.equal(pricing.maxPrice, 1499.99);
+  assert.equal(pricing.skuOffers.length, 3);
+  assert.deepEqual(
+    pricing.skuOffers.map((o) => o.variation),
+    ['42"', '48"', '65"']
+  );
+  assert.equal(pricing.skuOffers[2].isReviewed, true);
+  assert.equal(pricing.storeOffers.length, 2); // null Target price excluded
+  assert.equal(pricing.storeOffers[0].store, "Amazon");
+  assert.equal(pricing.storeOffers[1].store, "Best Buy");
+});
+
+test("normalizePricing falls back to Under $ bracket when live prices are missing and buildComparison passes pricing", () => {
+  const product = {
+    id: "999",
+    reviewedSkuId: null,
+    priceBrackets: ["Under $1,500", "Under $2,000"],
+    variantSkus: [],
+  };
+  const fallbackPricing = normalizePricing(product, {
+    skuPrices: [{ sku_id: "1", price: null, ecommerce: { name: "Amazon" } }],
+    storePrices: [],
+  });
+
+  assert.equal(fallbackPricing.typicalPrice, null);
+  assert.equal(fallbackPricing.fallbackBracket, "Under $1,500");
+
+  const revA = normalizeReview(
+    makeFixtureReview({
+      id: "1",
+      fullname: "TV A",
+      fullUrlPart: "tv-a",
+      usageScoreId: "u1",
+      perfScoreId: "p1",
+      catId: "c1",
+      groupId: "g1",
+      itemId: "i1",
+    })
+  );
+  const revB = normalizeReview(
+    makeFixtureReview({
+      id: "2",
+      fullname: "TV B",
+      fullUrlPart: "tv-b",
+      usageScoreId: "u2",
+      perfScoreId: "p2",
+      catId: "c2",
+      groupId: "g2",
+      itemId: "i2",
+    })
+  );
+
+  const comp = buildComparison(revA, revB, {
+    pricingA: fallbackPricing,
+    pricingB: null,
+  });
+  assert.equal(comp.pricing.a.fallbackBracket, "Under $1,500");
+  assert.equal(comp.pricing.b, null);
 });

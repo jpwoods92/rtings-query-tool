@@ -444,11 +444,162 @@ function renderOverallRatingBlock(overallRating, isWinner) {
   return block;
 }
 
-function renderProductCard(product, overallRating, isWinner) {
+function formatPrice(amount, currency = "USD") {
+  if (typeof amount !== "number" || !Number.isFinite(amount)) return "";
+  const isWhole = amount >= 100;
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency,
+    minimumFractionDigits: isWhole ? 0 : 0,
+    maximumFractionDigits: isWhole ? 0 : 2,
+  }).format(isWhole ? Math.round(amount) : amount);
+}
+
+function renderPricingBlock(pricing, cheaperDiff) {
+  const box = createEl("div", "price-box");
+
+  if (pricing && typeof pricing.typicalPrice === "number") {
+    const currency = pricing.currency || "USD";
+    const headlineRow = createEl("div", "price-headline-row");
+    headlineRow.appendChild(
+      createEl("span", "price-amount", `~${formatPrice(pricing.typicalPrice, currency)}`)
+    );
+
+    const contextParts = [];
+    if (pricing.reviewedPrice != null && pricing.reviewedVariation) {
+      contextParts.push(`${pricing.reviewedVariation} reviewed`);
+    }
+    if (pricing.typicalStore) {
+      contextParts.push(pricing.typicalStore);
+    }
+    if (contextParts.length > 0) {
+      headlineRow.appendChild(
+        createEl("span", "price-context", contextParts.join(" \u00b7 "))
+      );
+    }
+
+    if (typeof cheaperDiff === "number" && cheaperDiff >= 1) {
+      headlineRow.appendChild(
+        createEl(
+          "span",
+          "price-savings-badge",
+          `~${formatPrice(cheaperDiff, currency)} less`
+        )
+      );
+    }
+    box.appendChild(headlineRow);
+
+    if (
+      typeof pricing.minPrice === "number" &&
+      typeof pricing.maxPrice === "number" &&
+      Math.round(pricing.minPrice) !== Math.round(pricing.maxPrice)
+    ) {
+      box.appendChild(
+        createEl(
+          "div",
+          "price-range",
+          `Range: ${formatPrice(pricing.minPrice, currency)} \u2013 ${formatPrice(pricing.maxPrice, currency)} across variants`
+        )
+      );
+    }
+
+    const skuOffers = Array.isArray(pricing.skuOffers) ? pricing.skuOffers : [];
+    const storeOffers = Array.isArray(pricing.storeOffers) ? pricing.storeOffers : [];
+    if (skuOffers.length > 1 || storeOffers.length > 1) {
+      const details = createEl("details", "price-details");
+      details.appendChild(
+        createEl("summary", "price-details-summary", "Prices by size & retailer")
+      );
+      const body = createEl("div", "price-details-body");
+
+      if (skuOffers.length > 0) {
+        const group = createEl("div", "price-offer-group");
+        group.appendChild(createEl("div", "price-offer-label", "Variants"));
+        const chips = createEl("div", "price-offer-chips");
+        skuOffers.slice(0, 8).forEach((offer) => {
+          const variantLabel = offer.variation || offer.skuName || `SKU ${offer.skuId}`;
+          const text = `${variantLabel} \u00b7 ${formatPrice(offer.price, currency)}`;
+          const safeUrl = safeExternalUrl(offer.url);
+          if (safeUrl) {
+            const a = document.createElement("a");
+            a.className = offer.isReviewed
+              ? "price-offer-chip is-reviewed"
+              : "price-offer-chip";
+            a.href = safeUrl;
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+            a.textContent = text;
+            if (offer.store) a.title = `via ${offer.store}`;
+            chips.appendChild(a);
+          } else {
+            chips.appendChild(
+              createEl(
+                "span",
+                offer.isReviewed
+                  ? "price-offer-chip is-reviewed"
+                  : "price-offer-chip",
+                text
+              )
+            );
+          }
+        });
+        group.appendChild(chips);
+        body.appendChild(group);
+      }
+
+      if (storeOffers.length > 0) {
+        const group = createEl("div", "price-offer-group");
+        group.appendChild(createEl("div", "price-offer-label", "Retailers"));
+        const chips = createEl("div", "price-offer-chips");
+        storeOffers.slice(0, 6).forEach((offer) => {
+          const storeLabel = offer.store || "Retailer";
+          const text = `${storeLabel} ${formatPrice(offer.price, currency)}`;
+          const safeUrl = safeExternalUrl(offer.url);
+          if (safeUrl) {
+            const a = document.createElement("a");
+            a.className = "price-offer-chip";
+            a.href = safeUrl;
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+            a.textContent = text;
+            chips.appendChild(a);
+          } else {
+            chips.appendChild(createEl("span", "price-offer-chip", text));
+          }
+        });
+        group.appendChild(chips);
+        body.appendChild(group);
+      }
+
+      details.appendChild(body);
+      box.appendChild(details);
+    }
+
+    return box;
+  }
+
+  if (pricing?.fallbackBracket) {
+    const headlineRow = createEl("div", "price-headline-row");
+    headlineRow.appendChild(
+      createEl("span", "price-amount price-amount-muted", `Est. ${pricing.fallbackBracket}`)
+    );
+    box.appendChild(headlineRow);
+    box.appendChild(createEl("div", "price-range", "No live US listing found"));
+    return box;
+  }
+
+  box.appendChild(createEl("span", "muted-na", "Price unavailable"));
+  return box;
+}
+
+function renderProductCard(product, overallRating, isWinner, pricing, cheaperDiff) {
   const card = createEl("article", "product-card");
   const ratingBlock = renderOverallRatingBlock(overallRating, isWinner);
   if (ratingBlock) {
     card.appendChild(ratingBlock);
+  }
+  if (pricing) {
+    card.appendChild(renderPricingBlock(pricing, cheaperDiff));
   }
   const top = createEl("div", "product-card-top");
 
@@ -902,9 +1053,24 @@ function renderComparison(comp) {
   const winnerOverallA = hasBothOverall && ratingA.score > ratingB.score;
   const winnerOverallB = hasBothOverall && ratingB.score > ratingA.score;
 
+  const pricingA = comp.pricing?.a || null;
+  const pricingB = comp.pricing?.b || null;
+  const hasBothPrices =
+    typeof pricingA?.typicalPrice === "number" &&
+    typeof pricingB?.typicalPrice === "number";
+  const priceDiff = hasBothPrices
+    ? pricingA.typicalPrice - pricingB.typicalPrice
+    : 0;
+  const cheaperDiffA = priceDiff <= -1 ? Math.abs(priceDiff) : 0;
+  const cheaperDiffB = priceDiff >= 1 ? priceDiff : 0;
+
   const headersGrid = createEl("div", "product-headers");
-  headersGrid.appendChild(renderProductCard(prodA, ratingA, winnerOverallA));
-  headersGrid.appendChild(renderProductCard(prodB, ratingB, winnerOverallB));
+  headersGrid.appendChild(
+    renderProductCard(prodA, ratingA, winnerOverallA, pricingA, cheaperDiffA)
+  );
+  headersGrid.appendChild(
+    renderProductCard(prodB, ratingB, winnerOverallB, pricingB, cheaperDiffB)
+  );
   els.results.appendChild(headersGrid);
 
   if (comp.rtingsCompareUrl) {
