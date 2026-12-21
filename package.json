@@ -1,0 +1,13 @@
+{
+  "name": "rtings-query-tool",
+  "version": "1.0.0",
+  "description": "Zero-dependency local webapp for side-by-side RTINGS product comparisons.",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

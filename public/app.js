@@ -1,0 +1,1057 @@
+const COOKIE_STORAGE_KEY = "rtings_compare_cookie";
+const RTINGS_ORIGIN = "https://www.rtings.com";
+const ALLOWED_TAGS = new Set([
+  "P",
+  "UL",
+  "OL",
+  "LI",
+  "STRONG",
+  "B",
+  "EM",
+  "I",
+  "BR",
+  "A",
+  "SPAN",
+]);
+
+const state = {
+  selection: { a: null, b: null },
+  comparison: null,
+  filterText: "",
+  hideBothLocked: false,
+};
+
+const els = {
+  settingsToggle: document.getElementById("settingsToggle"),
+  settingsPanel: document.getElementById("settingsPanel"),
+  cookieInput: document.getElementById("cookieInput"),
+  saveCookieBtn: document.getElementById("saveCookieBtn"),
+  clearCookieBtn: document.getElementById("clearCookieBtn"),
+  cookieStatusBadge: document.getElementById("cookieStatusBadge"),
+  compareForm: document.getElementById("compareForm"),
+  modelA: document.getElementById("modelA"),
+  modelB: document.getElementById("modelB"),
+  dropdownA: document.getElementById("dropdownA"),
+  dropdownB: document.getElementById("dropdownB"),
+  selectedHintA: document.getElementById("selectedHintA"),
+  selectedHintB: document.getElementById("selectedHintB"),
+  swapBtn: document.getElementById("swapBtn"),
+  compareBtn: document.getElementById("compareBtn"),
+  statusBanner: document.getElementById("statusBanner"),
+  statusText: document.getElementById("statusText"),
+  errorBanner: document.getElementById("errorBanner"),
+  results: document.getElementById("results"),
+};
+
+function getStoredCookie() {
+  try {
+    return localStorage.getItem(COOKIE_STORAGE_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function setStoredCookie(val) {
+  try {
+    if (val) {
+      localStorage.setItem(COOKIE_STORAGE_KEY, val);
+    } else {
+      localStorage.removeItem(COOKIE_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors (e.g. private browsing restrictions)
+  }
+  updateCookieUI();
+}
+
+function updateCookieUI() {
+  const hasCookie = Boolean(getStoredCookie().trim());
+  els.cookieStatusBadge.textContent = hasCookie ? "Cookie saved" : "Not set";
+  els.cookieStatusBadge.className = hasCookie
+    ? "badge badge-success"
+    : "badge badge-muted";
+}
+
+function requestHeaders(extra = {}) {
+  const headers = { ...extra };
+  const cookie = getStoredCookie().trim();
+  if (cookie) {
+    headers["X-Rtings-Cookie"] = cookie;
+  }
+  return headers;
+}
+
+function safeExternalUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("/")) {
+    return `${RTINGS_ORIGIN}${trimmed}`;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.href;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function sanitizeNodeInto(sourceNode, targetParent, doc) {
+  for (const child of sourceNode.childNodes) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      targetParent.appendChild(doc.createTextNode(child.textContent || ""));
+      continue;
+    }
+    if (child.nodeType !== Node.ELEMENT_NODE) {
+      continue;
+    }
+
+    const tag = child.tagName.toUpperCase();
+    if (tag === "SCRIPT" || tag === "STYLE" || tag === "IFRAME" || tag === "OBJECT") {
+      continue;
+    }
+
+    if (
+      tag === "SPAN" &&
+      (child.classList.contains("e-blurred") || child.classList.contains("e-locked"))
+    ) {
+      const pill = doc.createElement("span");
+      pill.className = "locked-pill";
+      pill.textContent = "Locked";
+      targetParent.appendChild(pill);
+      continue;
+    }
+
+    if (!ALLOWED_TAGS.has(tag)) {
+      sanitizeNodeInto(child, targetParent, doc);
+      continue;
+    }
+
+    const el = doc.createElement(tag.toLowerCase());
+    if (tag === "A") {
+      const safeHref = safeExternalUrl(child.getAttribute("href"));
+      if (safeHref) {
+        el.setAttribute("href", safeHref);
+        el.setAttribute("target", "_blank");
+        el.setAttribute("rel", "noopener noreferrer");
+      } else {
+        sanitizeNodeInto(child, targetParent, doc);
+        continue;
+      }
+    }
+
+    sanitizeNodeInto(child, el, doc);
+    targetParent.appendChild(el);
+  }
+}
+
+export function sanitizeRtingsHtml(html) {
+  if (!html || typeof html !== "string") return document.createDocumentFragment();
+  const parser = new DOMParser();
+  const parsed = parser.parseFromString(html, "text/html");
+  const frag = document.createDocumentFragment();
+  sanitizeNodeInto(parsed.body, frag, document);
+  return frag;
+}
+
+function createEl(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined && text !== null) el.textContent = text;
+  return el;
+}
+
+function formatDate(isoString) {
+  if (!isoString) return "";
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+function setLoading(isLoading, message = "Fetching RTINGS comparison data\u2026") {
+  els.statusText.textContent = message;
+  els.statusBanner.hidden = !isLoading;
+  els.compareBtn.disabled = isLoading;
+}
+
+function showError(message) {
+  els.errorBanner.textContent = message;
+  els.errorBanner.hidden = false;
+}
+
+function clearError() {
+  els.errorBanner.hidden = true;
+  els.errorBanner.textContent = "";
+}
+
+function updateSelectedHint(side) {
+  const sel = state.selection[side];
+  const hintEl = side === "a" ? els.selectedHintA : els.selectedHintB;
+  if (sel) {
+    const label = sel.silo ? `${sel.silo.toUpperCase()} \u00b7 ` : "";
+    hintEl.textContent = `Selected: ${label}${sel.title} (#${sel.productId})`;
+    hintEl.hidden = false;
+  } else {
+    hintEl.hidden = true;
+    hintEl.textContent = "";
+  }
+}
+
+function setupAutocomplete(side, inputEl, dropdownEl) {
+  let timer = null;
+  let activeIndex = -1;
+  let items = [];
+  let latestQuery = "";
+
+  const close = () => {
+    dropdownEl.hidden = true;
+    dropdownEl.innerHTML = "";
+    inputEl.setAttribute("aria-expanded", "false");
+    activeIndex = -1;
+    items = [];
+  };
+
+  const renderItems = (results) => {
+    dropdownEl.innerHTML = "";
+    items = results;
+    activeIndex = -1;
+
+    if (!results.length) {
+      close();
+      return;
+    }
+
+    results.forEach((item, index) => {
+      const li = document.createElement("li");
+      li.className = "autocomplete-item";
+      li.setAttribute("role", "option");
+
+      if (item.thumbnail) {
+        const img = document.createElement("img");
+        img.className = "autocomplete-thumb";
+        img.src = item.thumbnail;
+        img.alt = "";
+        img.loading = "lazy";
+        li.appendChild(img);
+      }
+
+      const meta = createEl("div", "autocomplete-meta");
+      meta.appendChild(createEl("span", "autocomplete-title", item.title));
+      const subParts = [];
+      if (item.silo) subParts.push(item.silo.toUpperCase());
+      subParts.push(`ID ${item.productId}`);
+      meta.appendChild(createEl("span", "autocomplete-sub", subParts.join(" \u00b7 ")));
+      li.appendChild(meta);
+
+      li.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        pick(index);
+      });
+
+      dropdownEl.appendChild(li);
+    });
+
+    dropdownEl.hidden = false;
+    inputEl.setAttribute("aria-expanded", "true");
+  };
+
+  const pick = (index) => {
+    const item = items[index];
+    if (!item) return;
+    state.selection[side] = item;
+    inputEl.value = item.title;
+    updateSelectedHint(side);
+    close();
+  };
+
+  const updateActive = (nextIndex) => {
+    const nodes = dropdownEl.querySelectorAll(".autocomplete-item");
+    if (!nodes.length) return;
+    nodes.forEach((n) => n.classList.remove("is-active"));
+    activeIndex = (nextIndex + nodes.length) % nodes.length;
+    nodes[activeIndex].classList.add("is-active");
+    nodes[activeIndex].scrollIntoView({ block: "nearest" });
+  };
+
+  inputEl.addEventListener("input", () => {
+    state.selection[side] = null;
+    updateSelectedHint(side);
+
+    const q = inputEl.value.trim();
+    latestQuery = q;
+    clearTimeout(timer);
+
+    if (q.length < 2 || /^\d+$/.test(q)) {
+      close();
+      return;
+    }
+
+    timer = setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `/api/search?q=${encodeURIComponent(q)}&count=6`,
+          { headers: requestHeaders() }
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        if (latestQuery !== q) return;
+        renderItems(Array.isArray(data.results) ? data.results : []);
+      } catch {
+        // Ignore transient autocomplete errors
+      }
+    }, 250);
+  });
+
+  inputEl.addEventListener("keydown", (e) => {
+    if (dropdownEl.hidden) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      updateActive(activeIndex + 1);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      updateActive(activeIndex - 1);
+    } else if (e.key === "Enter" && activeIndex >= 0) {
+      e.preventDefault();
+      pick(activeIndex);
+    } else if (e.key === "Escape") {
+      close();
+    }
+  });
+
+  inputEl.addEventListener("blur", () => {
+    setTimeout(close, 120);
+  });
+}
+
+function buildPayloadSide(side, inputEl) {
+  const sel = state.selection[side];
+  if (sel && sel.productId) {
+    return { productId: sel.productId, silo: sel.silo || "tv" };
+  }
+  return { query: inputEl.value.trim() };
+}
+
+function syncUrlParams(comp) {
+  const url = new URL(window.location.href);
+  if (comp?.products?.a?.id && comp?.products?.b?.id) {
+    url.searchParams.set("a", comp.products.a.id);
+    url.searchParams.set("b", comp.products.b.id);
+    window.history.replaceState({}, "", url.toString());
+  }
+}
+
+async function runComparison(sideA, sideB) {
+  clearError();
+  setLoading(true);
+  try {
+    const res = await fetch("/api/compare", {
+      method: "POST",
+      headers: requestHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ a: sideA, b: sideB }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `Request failed with HTTP ${res.status}.`);
+    }
+
+    state.comparison = data;
+    state.filterText = "";
+    state.hideBothLocked = false;
+    syncUrlParams(data);
+    renderComparison(data);
+  } catch (err) {
+    showError(err?.message || "Failed to load comparison from RTINGS.");
+  } finally {
+    setLoading(false);
+  }
+}
+
+function tierClass(level) {
+  if (level === "high") return "tier-high";
+  if (level === "mid") return "tier-mid";
+  if (level === "low") return "tier-low";
+  return "";
+}
+
+function buildMatchedTermsTooltip(data) {
+  if (!data?.isEstimated) return "";
+  if (Array.isArray(data.matchedTerms) && data.matchedTerms.length > 0) {
+    return `Estimated from text: ${data.matchedTerms.map((t) => `"${t}"`).join(", ")}`;
+  }
+  return "Estimated from review text";
+}
+
+function renderOverallRatingBlock(overallRating, isWinner) {
+  if (!overallRating || typeof overallRating.score !== "number") return null;
+
+  const classes = ["overall-rating"];
+  if (overallRating.level) classes.push(tierClass(overallRating.level));
+  if (isWinner) classes.push("is-winner");
+  const block = createEl("div", classes.join(" "));
+
+  const topRow = createEl("div", "overall-score-row");
+  const numWrap = createEl("div", "overall-score-num-wrap");
+  numWrap.appendChild(createEl("span", "overall-score-num", overallRating.score.toFixed(1)));
+  numWrap.appendChild(createEl("span", "overall-score-denom", "/ 10"));
+  topRow.appendChild(numWrap);
+
+  const meta = createEl("div", "overall-score-meta");
+  if (overallRating.label) {
+    meta.appendChild(
+      createEl("span", `badge tier-badge ${tierClass(overallRating.level)}`, overallRating.label)
+    );
+  }
+  meta.appendChild(
+    createEl(
+      "span",
+      "est-pill",
+      overallRating.isEstimated ? "Est. from text" : "Official"
+    )
+  );
+  if (isWinner) {
+    meta.appendChild(createEl("span", "badge badge-success", "Higher rated"));
+  }
+  topRow.appendChild(meta);
+  block.appendChild(topRow);
+
+  const track = createEl("div", "score-bar-track overall-bar-track");
+  const fill = createEl("div", `score-bar-fill ${tierClass(overallRating.level)}`);
+  fill.style.width = `${Math.max(0, Math.min(100, (overallRating.score / 10) * 100))}%`;
+  track.appendChild(fill);
+  block.appendChild(track);
+
+  const parts = [];
+  if (typeof overallRating.usageAverage === "number") {
+    parts.push(`Usage ${overallRating.usageAverage.toFixed(1)}`);
+  }
+  if (typeof overallRating.performanceAverage === "number") {
+    parts.push(`Perf ${overallRating.performanceAverage.toFixed(1)}`);
+  }
+  if (overallRating.sectionsScored > 0) {
+    parts.push(`${overallRating.sectionsScored} sections`);
+  }
+  if (parts.length > 0) {
+    block.appendChild(createEl("div", "overall-breakdown", parts.join(" \u00b7 ")));
+  }
+
+  return block;
+}
+
+function renderProductCard(product, overallRating, isWinner) {
+  const card = createEl("article", "product-card");
+  const ratingBlock = renderOverallRatingBlock(overallRating, isWinner);
+  if (ratingBlock) {
+    card.appendChild(ratingBlock);
+  }
+  const top = createEl("div", "product-card-top");
+
+  if (product.image) {
+    const img = document.createElement("img");
+    img.className = "product-image";
+    img.src = product.image;
+    img.alt = product.fullname;
+    top.appendChild(img);
+  }
+
+  const info = createEl("div", "product-info");
+  info.appendChild(createEl("h2", "product-name", product.fullname));
+
+  const meta = createEl("div", "product-meta");
+  if (product.silo) {
+    meta.appendChild(createEl("span", "badge badge-primary", product.silo));
+  }
+  if (product.testBenchName) {
+    meta.appendChild(createEl("span", "", `Bench ${product.testBenchName}`));
+  }
+  const formattedDate = formatDate(product.updatedAt);
+  if (formattedDate) {
+    meta.appendChild(createEl("span", "", `Updated ${formattedDate}`));
+  }
+  info.appendChild(meta);
+  top.appendChild(info);
+  card.appendChild(top);
+
+  if (Array.isArray(product.variantSkus) && product.variantSkus.length > 0) {
+    const skuList = createEl("div", "sku-list");
+    product.variantSkus.slice(0, 8).forEach((sku) => {
+      const label = sku.variation ? `${sku.name} (${sku.variation})` : sku.name;
+      skuList.appendChild(createEl("span", "sku-chip", label));
+    });
+    if (product.variantSkus.length > 8) {
+      skuList.appendChild(
+        createEl("span", "sku-chip", `+${product.variantSkus.length - 8} more`)
+      );
+    }
+    card.appendChild(skuList);
+  }
+
+  const links = createEl("div", "product-links");
+  if (product.reviewUrl) {
+    const a = document.createElement("a");
+    a.href = product.reviewUrl;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.textContent = "RTINGS Review \u2197";
+    links.appendChild(a);
+  }
+  links.appendChild(createEl("span", "muted-na", `ID: ${product.id}`));
+  card.appendChild(links);
+
+  return card;
+}
+
+function getEffectiveScore(data) {
+  if (!data) return null;
+  if (typeof data.effectiveScore === "number") return data.effectiveScore;
+  if (typeof data.score === "number") return data.score;
+  return null;
+}
+
+function renderScoreSection(title, scoreRows, prodA, prodB) {
+  if (!scoreRows || scoreRows.length === 0) return null;
+
+  const card = createEl("section", "card");
+  card.appendChild(createEl("h2", "section-title", title));
+
+  const list = createEl("div", "score-list");
+  for (const row of scoreRows) {
+    const rowEl = createEl("div", "score-row");
+    rowEl.appendChild(createEl("div", "score-row-title", row.name));
+
+    const scoreA = getEffectiveScore(row.a);
+    const scoreB = getEffectiveScore(row.b);
+    const bothNumeric = scoreA !== null && scoreB !== null;
+    const winnerA = bothNumeric && scoreA > scoreB;
+    const winnerB = bothNumeric && scoreB > scoreA;
+
+    const pair = createEl("div", "score-pair");
+    [
+      { data: row.a, val: scoreA, product: prodA, isWinner: winnerA },
+      { data: row.b, val: scoreB, product: prodB, isWinner: winnerB },
+    ].forEach(({ data, val, product, isWinner }) => {
+      const cell = createEl("div", isWinner ? "score-cell is-winner" : "score-cell");
+      const head = createEl("div", "score-cell-head");
+      head.appendChild(createEl("span", "score-cell-product", product.fullname));
+
+      if (!data) {
+        head.appendChild(createEl("span", "muted-na", "N/A"));
+      } else if (val !== null) {
+        const valueGroup = createEl("div", "score-value-group");
+        if (data.isEstimated) {
+          const est = createEl("span", "est-pill", "Est.");
+          est.title = buildMatchedTermsTooltip(data);
+          valueGroup.appendChild(est);
+        }
+        if (data.scoreLabel) {
+          valueGroup.appendChild(
+            createEl("span", `score-tier-text ${tierClass(data.scoreLevel)}`, data.scoreLabel)
+          );
+        }
+        const scoreEl = createEl("span", "score-value", val.toFixed(1));
+        if (data.isEstimated) {
+          scoreEl.title = buildMatchedTermsTooltip(data);
+        }
+        valueGroup.appendChild(scoreEl);
+        head.appendChild(valueGroup);
+      } else {
+        head.appendChild(createEl("span", "locked-pill", "Locked"));
+      }
+      cell.appendChild(head);
+
+      if (val !== null) {
+        const track = createEl("div", "score-bar-track");
+        const fill = createEl("div", `score-bar-fill ${tierClass(data?.scoreLevel)}`);
+        const pct = Math.max(0, Math.min(100, (val / 10) * 100));
+        fill.style.width = `${pct}%`;
+        track.appendChild(fill);
+        cell.appendChild(track);
+      }
+
+      if (data?.linkedDescription) {
+        const desc = createEl("p", "score-desc");
+        desc.appendChild(sanitizeRtingsHtml(data.linkedDescription));
+        cell.appendChild(desc);
+      }
+
+      pair.appendChild(cell);
+    });
+
+    rowEl.appendChild(pair);
+    list.appendChild(rowEl);
+  }
+
+  card.appendChild(list);
+  return card;
+}
+
+function renderProsConsBox(items, kind) {
+  const box = createEl(
+    "div",
+    kind === "pros" ? "pc-box pc-box-pros" : "pc-box pc-box-cons"
+  );
+  box.appendChild(createEl("div", "pc-label", kind === "pros" ? "Pros" : "Cons"));
+
+  if (!items || items.length === 0) {
+    box.appendChild(createEl("p", "muted-na", "None listed."));
+    return box;
+  }
+
+  const ul = createEl("ul", "pc-list");
+  for (const item of items) {
+    const li = document.createElement("li");
+    li.appendChild(
+      createEl("span", "pc-symbol", kind === "pros" ? "+" : "\u2212")
+    );
+    const textWrap = document.createElement("div");
+    textWrap.appendChild(sanitizeRtingsHtml(item.blurb));
+    li.appendChild(textWrap);
+    ul.appendChild(li);
+  }
+  box.appendChild(ul);
+  return box;
+}
+
+function renderProsConsSection(comp) {
+  const hasAny =
+    comp.pros.a.length ||
+    comp.pros.b.length ||
+    comp.cons.a.length ||
+    comp.cons.b.length;
+  if (!hasAny) return null;
+
+  const card = createEl("section", "card");
+  card.appendChild(createEl("h2", "section-title", "Pros & Cons"));
+
+  const grid = createEl("div", "pros-cons-grid");
+  [
+    { product: comp.products.a, pros: comp.pros.a, cons: comp.cons.a },
+    { product: comp.products.b, pros: comp.pros.b, cons: comp.cons.b },
+  ].forEach(({ product, pros, cons }) => {
+    const col = createEl("div", "pc-column");
+    col.appendChild(createEl("h3", "pc-col-title", product.fullname));
+    col.appendChild(renderProsConsBox(pros, "pros"));
+    col.appendChild(renderProsConsBox(cons, "cons"));
+    grid.appendChild(col);
+  });
+
+  card.appendChild(grid);
+  return card;
+}
+
+function renderTestValueCell(cellData, isWinner) {
+  const td = createEl("td", isWinner ? "val-col is-winner" : "val-col");
+  if (!cellData) {
+    td.appendChild(createEl("span", "muted-na", "N/A"));
+    return td;
+  }
+
+  let renderedSomething = false;
+  if (cellData.renderedValue) {
+    const span = document.createElement("span");
+    span.appendChild(sanitizeRtingsHtml(cellData.renderedValue));
+    td.appendChild(span);
+    renderedSomething = true;
+  } else if (cellData.isLocked) {
+    td.appendChild(createEl("span", "locked-pill", "Locked"));
+    renderedSomething = true;
+  }
+
+  if (typeof cellData.score === "number") {
+    td.appendChild(createEl("span", "item-score-tag", cellData.score.toFixed(1)));
+    renderedSomething = true;
+  }
+
+  const thumbUrl = safeExternalUrl(cellData.assetThumbUrl);
+  const fullUrl = safeExternalUrl(cellData.assetUrl) || thumbUrl;
+  if (thumbUrl) {
+    const a = document.createElement("a");
+    a.href = fullUrl;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    const img = document.createElement("img");
+    img.className = "item-thumb";
+    img.src = thumbUrl;
+    img.alt = "";
+    img.loading = "lazy";
+    a.appendChild(img);
+    td.appendChild(a);
+    renderedSomething = true;
+  }
+
+  if (!renderedSomething) {
+    td.appendChild(createEl("span", "muted-na", "\u2014"));
+  }
+  return td;
+}
+
+function renderCategoriesList(container, comp) {
+  container.innerHTML = "";
+  const query = state.filterText.trim().toLowerCase();
+  const hideLocked = state.hideBothLocked;
+  const prodA = comp.products.a;
+  const prodB = comp.products.b;
+
+  let renderedCount = 0;
+
+  for (const cat of comp.categories || []) {
+    const catMatches = query && cat.name.toLowerCase().includes(query);
+    const matchingGroups = [];
+
+    for (const group of cat.groups || []) {
+      const groupMatches = catMatches || (query && group.name.toLowerCase().includes(query));
+      const groupHasDesc = Boolean(group.a?.linkedDescription || group.b?.linkedDescription);
+
+      const visibleItems = (group.items || []).filter((item) => {
+        if (query && !groupMatches && !item.name.toLowerCase().includes(query)) {
+          return false;
+        }
+        if (hideLocked) {
+          const lockedOrEmptyA = !item.a || item.a.isLocked || (!item.a.renderedValue && !item.a.assetThumbUrl && item.a.score == null);
+          const lockedOrEmptyB = !item.b || item.b.isLocked || (!item.b.renderedValue && !item.b.assetThumbUrl && item.b.score == null);
+          if (lockedOrEmptyA && lockedOrEmptyB) {
+            return false;
+          }
+        }
+        return true;
+      });
+
+      const showGroup =
+        visibleItems.length > 0 ||
+        (!hideLocked && groupHasDesc && (!query || groupMatches)) ||
+        (groupHasDesc && (!query || groupMatches));
+
+      if (showGroup) {
+        matchingGroups.push({ group, items: visibleItems });
+      }
+    }
+
+    if (matchingGroups.length === 0) continue;
+    renderedCount += 1;
+
+    const details = createEl("details", "category-details");
+    if (renderedCount <= 2 || Boolean(query)) {
+      details.open = true;
+    }
+
+    const summary = createEl("summary", "category-summary");
+    summary.appendChild(createEl("span", "category-summary-title", cat.name));
+    const catScoreA = getEffectiveScore(cat.aSummary);
+    const catScoreB = getEffectiveScore(cat.bSummary);
+    if (catScoreA !== null || catScoreB !== null) {
+      const scoreWrap = createEl("span", "category-summary-scores");
+      const pillA = createEl(
+        "span",
+        `summary-score-pill ${tierClass(cat.aSummary?.scoreLevel)}`,
+        catScoreA !== null ? catScoreA.toFixed(1) : "\u2014"
+      );
+      pillA.title = prodA.fullname;
+      const vs = createEl("span", "summary-score-vs", "vs");
+      const pillB = createEl(
+        "span",
+        `summary-score-pill ${tierClass(cat.bSummary?.scoreLevel)}`,
+        catScoreB !== null ? catScoreB.toFixed(1) : "\u2014"
+      );
+      pillB.title = prodB.fullname;
+      scoreWrap.appendChild(pillA);
+      scoreWrap.appendChild(vs);
+      scoreWrap.appendChild(pillB);
+      summary.appendChild(scoreWrap);
+    }
+    details.appendChild(summary);
+
+    const body = createEl("div", "category-body");
+    for (const { group, items } of matchingGroups) {
+      const groupBlock = createEl("div", "group-block");
+      groupBlock.appendChild(createEl("h3", "group-title", group.name));
+
+      if (group.a?.linkedDescription || group.b?.linkedDescription) {
+        const descGrid = createEl("div", "group-desc-grid");
+        [
+          { data: group.a, product: prodA },
+          { data: group.b, product: prodB },
+        ].forEach(({ data, product }) => {
+          const box = createEl("div", "group-desc-box");
+          const header = createEl("div", "group-desc-header");
+          header.appendChild(createEl("div", "group-desc-label", product.fullname));
+          const grpScore = getEffectiveScore(data);
+          if (grpScore !== null) {
+            const label = data?.isEstimated
+              ? `${grpScore.toFixed(1)} Est.`
+              : grpScore.toFixed(1);
+            const pill = createEl(
+              "span",
+              `summary-score-pill ${tierClass(data?.scoreLevel)}`,
+              label
+            );
+            if (data?.isEstimated) {
+              pill.title = buildMatchedTermsTooltip(data);
+            }
+            header.appendChild(pill);
+          }
+          box.appendChild(header);
+          if (data?.linkedDescription) {
+            box.appendChild(sanitizeRtingsHtml(data.linkedDescription));
+          } else {
+            box.appendChild(createEl("span", "muted-na", "No write-up available."));
+          }
+          descGrid.appendChild(box);
+        });
+        groupBlock.appendChild(descGrid);
+      }
+
+      if (items.length > 0) {
+        const tableWrap = createEl("div", "items-table-wrap");
+        const table = createEl("table", "items-table");
+        const thead = document.createElement("thead");
+        const headRow = document.createElement("tr");
+        headRow.appendChild(createEl("th", "", "Test"));
+        headRow.appendChild(createEl("th", "", prodA.fullname));
+        headRow.appendChild(createEl("th", "", prodB.fullname));
+        thead.appendChild(headRow);
+        table.appendChild(thead);
+
+        const tbody = document.createElement("tbody");
+        for (const item of items) {
+          const tr = document.createElement("tr");
+          tr.appendChild(createEl("td", "test-name-col", item.name));
+          const scoreA = typeof item.a?.score === "number" ? item.a.score : null;
+          const scoreB = typeof item.b?.score === "number" ? item.b.score : null;
+          const winnerA = scoreA !== null && scoreB !== null && scoreA > scoreB;
+          const winnerB = scoreA !== null && scoreB !== null && scoreB > scoreA;
+          tr.appendChild(renderTestValueCell(item.a, winnerA));
+          tr.appendChild(renderTestValueCell(item.b, winnerB));
+          tbody.appendChild(tr);
+        }
+        table.appendChild(tbody);
+        tableWrap.appendChild(table);
+        groupBlock.appendChild(tableWrap);
+      }
+
+      body.appendChild(groupBlock);
+    }
+
+    details.appendChild(body);
+    container.appendChild(details);
+  }
+
+  if (renderedCount === 0) {
+    container.appendChild(
+      createEl("p", "muted-na", "No test categories match the current filter.")
+    );
+  }
+}
+
+function renderDetailedSection(comp) {
+  if (!comp.categories || comp.categories.length === 0) return null;
+
+  const card = createEl("section", "card");
+  card.appendChild(createEl("h2", "section-title", "Detailed Test Breakdown"));
+
+  const controls = createEl("div", "details-controls");
+  const filterInput = document.createElement("input");
+  filterInput.type = "search";
+  filterInput.className = "input";
+  filterInput.placeholder = "Filter categories, groups, or tests\u2026";
+  filterInput.value = state.filterText;
+
+  const lockLabel = createEl("label", "checkbox-label");
+  const lockCheckbox = document.createElement("input");
+  lockCheckbox.type = "checkbox";
+  lockCheckbox.checked = state.hideBothLocked;
+  lockLabel.appendChild(lockCheckbox);
+  lockLabel.appendChild(document.createTextNode("Hide rows where both values are locked"));
+
+  controls.appendChild(filterInput);
+  controls.appendChild(lockLabel);
+  card.appendChild(controls);
+
+  const listContainer = createEl("div", "category-list");
+  card.appendChild(listContainer);
+
+  const refresh = () => renderCategoriesList(listContainer, comp);
+  filterInput.addEventListener("input", () => {
+    state.filterText = filterInput.value;
+    refresh();
+  });
+  lockCheckbox.addEventListener("change", () => {
+    state.hideBothLocked = lockCheckbox.checked;
+    refresh();
+  });
+
+  refresh();
+  return card;
+}
+
+function renderComparison(comp) {
+  els.results.innerHTML = "";
+  const prodA = comp.products.a;
+  const prodB = comp.products.b;
+
+  // 1. Product headers
+  const ratingA = comp.overallRatings?.a || null;
+  const ratingB = comp.overallRatings?.b || null;
+  const hasBothOverall =
+    typeof ratingA?.score === "number" && typeof ratingB?.score === "number";
+  const winnerOverallA = hasBothOverall && ratingA.score > ratingB.score;
+  const winnerOverallB = hasBothOverall && ratingB.score > ratingA.score;
+
+  const headersGrid = createEl("div", "product-headers");
+  headersGrid.appendChild(renderProductCard(prodA, ratingA, winnerOverallA));
+  headersGrid.appendChild(renderProductCard(prodB, ratingB, winnerOverallB));
+  els.results.appendChild(headersGrid);
+
+  if (comp.rtingsCompareUrl) {
+    const linkBar = createEl("div", "compare-link-bar");
+    const a = document.createElement("a");
+    a.className = "btn btn-ghost btn-sm";
+    a.href = comp.rtingsCompareUrl;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.textContent = "Open on RTINGS Compare \u2197";
+    linkBar.appendChild(a);
+    els.results.appendChild(linkBar);
+  }
+
+  // 2. Notices
+  if (!comp.sameSilo) {
+    els.results.appendChild(
+      createEl(
+        "div",
+        "alert alert-warn",
+        `These products are from different RTINGS categories (${prodA.silo || "unknown"} vs ${prodB.silo || "unknown"}), so scores and test rows may not align.`
+      )
+    );
+  }
+
+  if (!prodA.userHasAccess && !prodB.userHasAccess) {
+    els.results.appendChild(
+      createEl(
+        "div",
+        "alert alert-info",
+        "Official RTINGS numeric scores are locked for signed-out requests, so section scores and the general ratings above are estimated from RTINGS\u2019s review text (hover any Est. badge to see matched phrasing). You can still add your own RTINGS session cookie in Settings to view official numbers."
+      )
+    );
+  }
+
+  // Sticky model bar
+  const stickyBar = createEl("div", "sticky-pair-bar");
+  stickyBar.appendChild(createEl("div", "sticky-pair-name", prodA.fullname));
+  stickyBar.appendChild(createEl("div", "sticky-pair-name", prodB.fullname));
+  els.results.appendChild(stickyBar);
+
+  // 3. Usage & Performance scores
+  const usageSec = renderScoreSection("Usage Scores", comp.usageScores, prodA, prodB);
+  if (usageSec) els.results.appendChild(usageSec);
+
+  const perfSec = renderScoreSection(
+    "Performance Scores",
+    comp.performanceScores,
+    prodA,
+    prodB
+  );
+  if (perfSec) els.results.appendChild(perfSec);
+
+  // 4. Pros & Cons
+  const prosConsSec = renderProsConsSection(comp);
+  if (prosConsSec) els.results.appendChild(prosConsSec);
+
+  // 5. Detailed Test Breakdown
+  const detailedSec = renderDetailedSection(comp);
+  if (detailedSec) els.results.appendChild(detailedSec);
+
+  els.results.hidden = false;
+}
+
+function init() {
+  // Settings panel
+  const existingCookie = getStoredCookie();
+  if (existingCookie) {
+    els.cookieInput.value = existingCookie;
+  }
+  updateCookieUI();
+
+  els.settingsToggle.addEventListener("click", () => {
+    const willShow = els.settingsPanel.hidden;
+    els.settingsPanel.hidden = !willShow;
+    els.settingsToggle.setAttribute("aria-expanded", String(willShow));
+  });
+
+  els.saveCookieBtn.addEventListener("click", () => {
+    setStoredCookie(els.cookieInput.value.trim());
+  });
+
+  els.clearCookieBtn.addEventListener("click", () => {
+    els.cookieInput.value = "";
+    setStoredCookie("");
+  });
+
+  // Autocomplete
+  setupAutocomplete("a", els.modelA, els.dropdownA);
+  setupAutocomplete("b", els.modelB, els.dropdownB);
+
+  // Swap button
+  els.swapBtn.addEventListener("click", () => {
+    const tmpVal = els.modelA.value;
+    els.modelA.value = els.modelB.value;
+    els.modelB.value = tmpVal;
+
+    const tmpSel = state.selection.a;
+    state.selection.a = state.selection.b;
+    state.selection.b = tmpSel;
+    updateSelectedHint("a");
+    updateSelectedHint("b");
+  });
+
+  // Example chips
+  document.querySelectorAll(".chip-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const a = btn.dataset.a || "";
+      const b = btn.dataset.b || "";
+      state.selection.a = null;
+      state.selection.b = null;
+      els.modelA.value = a;
+      els.modelB.value = b;
+      updateSelectedHint("a");
+      updateSelectedHint("b");
+      runComparison({ query: a }, { query: b });
+    });
+  });
+
+  // Form submit
+  els.compareForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const sideA = buildPayloadSide("a", els.modelA);
+    const sideB = buildPayloadSide("b", els.modelB);
+    if (!sideA.productId && !sideA.query) {
+      showError("Please enter Model 1.");
+      return;
+    }
+    if (!sideB.productId && !sideB.query) {
+      showError("Please enter Model 2.");
+      return;
+    }
+    runComparison(sideA, sideB);
+  });
+
+  // Auto-load from URL query params ?a=<id>&b=<id>
+  const params = new URLSearchParams(window.location.search);
+  const paramA = params.get("a")?.trim();
+  const paramB = params.get("b")?.trim();
+  if (paramA && paramB) {
+    els.modelA.value = paramA;
+    els.modelB.value = paramB;
+    runComparison(
+      /^\d+$/.test(paramA) ? { productId: paramA, silo: "tv" } : { query: paramA },
+      /^\d+$/.test(paramB) ? { productId: paramB, silo: "tv" } : { query: paramB }
+    );
+  }
+}
+
+init();

@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>RTINGS Compare</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container header-inner">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">R</span>
+          <div>
+            <h1 class="brand-title">RTINGS Compare</h1>
+            <p class="brand-subtitle">Quick side-by-side lookup by model number, name, or product ID</p>
+          </div>
+        </div>
+        <button
+          id="settingsToggle"
+          class="btn btn-ghost btn-sm"
+          type="button"
+          aria-expanded="false"
+          aria-controls="settingsPanel"
+        >
+          Settings
+        </button>
+      </div>
+    </header>
+
+    <main class="container main-content">
+      <section id="settingsPanel" class="card settings-panel" hidden>
+        <div class="settings-header">
+          <h2>Optional RTINGS Session Cookie</h2>
+          <span id="cookieStatusBadge" class="badge badge-muted">Not set</span>
+        </div>
+        <p class="settings-note">
+          Most product metadata, pros/cons, and review write-ups load without a cookie.
+          If you have an RTINGS account and want to view locked numeric metrics using your own
+          session, paste your <code>Cookie</code> header value below. It is stored only in your
+          browser&rsquo;s <code>localStorage</code> and forwarded directly to RTINGS per request.
+        </p>
+        <div class="settings-row">
+          <input
+            id="cookieInput"
+            type="password"
+            class="input"
+            placeholder="Optional: exp_user_id=...; _rtings_session=..."
+            autocomplete="off"
+          />
+          <button id="saveCookieBtn" class="btn btn-primary btn-sm" type="button">Save</button>
+          <button id="clearCookieBtn" class="btn btn-ghost btn-sm" type="button">Clear</button>
+        </div>
+      </section>
+
+      <section class="card search-card">
+        <form id="compareForm" class="compare-form" autocomplete="off">
+          <div class="input-group autocomplete-wrap">
+            <label for="modelA" class="field-label">Model 1</label>
+            <input
+              id="modelA"
+              name="modelA"
+              type="text"
+              class="input"
+              placeholder="e.g. OLED65C6PUA, LG C4, or 132977"
+              aria-autocomplete="list"
+              aria-expanded="false"
+              aria-controls="dropdownA"
+              required
+            />
+            <ul id="dropdownA" class="autocomplete-list" role="listbox" hidden></ul>
+            <span id="selectedHintA" class="selected-hint" hidden></span>
+          </div>
+
+          <button
+            id="swapBtn"
+            class="btn btn-icon swap-btn"
+            type="button"
+            title="Swap models"
+            aria-label="Swap models"
+          >
+            &#8644;
+          </button>
+
+          <div class="input-group autocomplete-wrap">
+            <label for="modelB" class="field-label">Model 2</label>
+            <input
+              id="modelB"
+              name="modelB"
+              type="text"
+              class="input"
+              placeholder="e.g. LG B6 OLED, QN65S90D, or 136668"
+              aria-autocomplete="list"
+              aria-expanded="false"
+              aria-controls="dropdownB"
+              required
+            />
+            <ul id="dropdownB" class="autocomplete-list" role="listbox" hidden></ul>
+            <span id="selectedHintB" class="selected-hint" hidden></span>
+          </div>
+
+          <button id="compareBtn" class="btn btn-primary compare-btn" type="submit">
+            Compare
+          </button>
+        </form>
+
+        <div class="examples-row">
+          <span class="examples-label">Try:</span>
+          <button type="button" class="chip-btn" data-a="OLED65C6PUA" data-b="LG B6 OLED">
+            OLED65C6PUA vs LG B6 OLED
+          </button>
+          <button type="button" class="chip-btn" data-a="OLED65C4PUA" data-b="QN65S90D">
+            OLED65C4PUA vs QN65S90D
+          </button>
+          <button type="button" class="chip-btn" data-a="WH-1000XM5" data-b="Bose QC Ultra">
+            WH-1000XM5 vs Bose QC Ultra
+          </button>
+        </div>
+      </section>
+
+      <div id="statusBanner" class="status-banner" role="status" aria-live="polite" hidden>
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="statusText">Fetching RTINGS comparison data&hellip;</span>
+      </div>
+
+      <div id="errorBanner" class="alert alert-error" role="alert" hidden></div>
+
+      <section id="results" class="results-section" hidden></section>
+    </main>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
