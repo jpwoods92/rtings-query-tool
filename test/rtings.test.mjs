@@ -526,3 +526,37 @@ test("normalizePricing falls back to Under $ bracket when live prices are missin
   assert.equal(comp.pricing.a.fallbackBracket, "Under $1,500");
   assert.equal(comp.pricing.b, null);
 });
+
+test("scoreReviewText scores fair/remarkable/fully compatible/no noticeable phrases accurately", () => {
+  const boseFreq = scoreReviewText(
+    "Their frequency response consistency is fair. People with small heads may experience voices sounding unevenly distant and harsh."
+  );
+  const sonyFreq = scoreReviewText(
+    "The Sony WH-1000XM6 have mediocre frequency response consistency."
+  );
+  assert.ok(
+    boseFreq.score >= 5.0 && boseFreq.score <= 5.8,
+    `Expected Bose fair score in [5.0, 5.8], got ${boseFreq.score}`
+  );
+  assert.ok(boseFreq.score > sonyFreq.score);
+
+  const remarkable = scoreReviewText(
+    "These over-ears have remarkable noise isolation in common scenarios."
+  );
+  assert.ok(remarkable.score >= 8.5, `Expected >= 8.5, got ${remarkable.score}`);
+
+  const fullyCompat = scoreReviewText(
+    "The LG C6 is fully compatible with everything the PS5 offers."
+  );
+  assert.ok(fullyCompat.score >= 8.0, `Expected >= 8.0, got ${fullyCompat.score}`);
+
+  const noArtifacts = scoreReviewText(
+    "There are no noticeable transition artifacts on this TV."
+  );
+  assert.ok(noArtifacts.score >= 8.0, `Expected >= 8.0, got ${noArtifacts.score}`);
+
+  const inTheBox = scoreReviewText(
+    "Bose QuietComfort Ultra Headphones (2nd Gen), 3.5 mm audio cable, USB-C cable, carrying case."
+  );
+  assert.equal(inTheBox.score, null);
+});
