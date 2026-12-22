@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildComparison,
+  buildMultiComparison,
   normalizePricing,
   normalizeReview,
 } from "../lib/rtings.mjs";
@@ -31,6 +32,8 @@ function makeFixtureReview({
   itemOrigId = "30",
   itemRenderedValue = "1,250 cd/m\u00b2",
   itemScore = 8.9,
+  itemThumbUrl = null,
+  itemAssetUrl = null,
 }) {
   return {
     id: `rev-${id}`,
@@ -137,6 +140,8 @@ function makeFixtureReview({
         unblurred: !String(itemRenderedValue || "").includes("e-blurred"),
         linked_description: null,
         score: itemScore,
+        asset_thumb_url: itemThumbUrl,
+        asset_url: itemAssetUrl,
       },
       {
         id: `tr-${itemId}-vid`,
@@ -182,8 +187,60 @@ test("normalizeReview splits scores, pros/cons, and detects locked values", () =
   assert.equal(norm.pros.length, 1);
   assert.equal(norm.cons.length, 1);
   assert.equal(norm.categories.length, 1);
-  assert.equal(norm.categories[0].groups[0].items.length, 1); // video filtered out
+  assert.equal(norm.categories[0].groups[0].items.length, 1);
   assert.equal(norm.categories[0].groups[0].items[0].isLocked, true);
+});
+
+test("normalizeReview strips RTINGS sample-images placeholders but preserves real product images", () => {
+  const withPlaceholder = normalizeReview(
+    makeFixtureReview({
+      id: "101",
+      fullname: "Locked TV",
+      fullUrlPart: "locked-tv",
+      usageScoreId: "u1",
+      perfScoreId: "p1",
+      catId: "c1",
+      groupId: "g1",
+      itemId: "i1",
+      itemRenderedValue: null,
+      itemScore: null,
+      itemThumbUrl:
+        "https://i.rtings.com/assets/sample-images/tv/response-time-heatmap-small.jpg?format=auto",
+      itemAssetUrl:
+        "https://i.rtings.com/assets/sample-images/tv/response-time-heatmap-large.jpg?format=auto",
+    })
+  );
+
+  const lockedLeaf = withPlaceholder.categories[0].groups[0].items[0];
+  assert.equal(lockedLeaf.assetThumbUrl, null);
+  assert.equal(lockedLeaf.assetUrl, null);
+  assert.equal(lockedLeaf.isLocked, true);
+
+  const withRealImage = normalizeReview(
+    makeFixtureReview({
+      id: "102",
+      fullname: "Unlocked TV",
+      fullUrlPart: "unlocked-tv",
+      usageScoreId: "u2",
+      perfScoreId: "p2",
+      catId: "c2",
+      groupId: "g2",
+      itemId: "i2",
+      itemRenderedValue: "1,400 cd/m\u00b2",
+      itemScore: 9.0,
+      itemThumbUrl:
+        "https://i.rtings.com/assets/products/xyz/unlocked-tv/hdr-small.jpg?format=auto",
+      itemAssetUrl:
+        "https://i.rtings.com/assets/products/xyz/unlocked-tv/hdr-large.jpg?format=auto",
+    })
+  );
+
+  const realLeaf = withRealImage.categories[0].groups[0].items[0];
+  assert.equal(
+    realLeaf.assetThumbUrl,
+    "https://i.rtings.com/assets/products/xyz/unlocked-tv/hdr-small.jpg?format=auto"
+  );
+  assert.equal(realLeaf.isLocked, false);
 });
 
 test("buildComparison aligns scores and tests by original_id across differing IDs", () => {
@@ -224,19 +281,85 @@ test("buildComparison aligns scores and tests by original_id across differing ID
   );
 
   const comp = buildComparison(revA, revB);
+  assert.equal(comp.count, 2);
   assert.equal(comp.sameSilo, true);
   assert.equal(
     comp.rtingsCompareUrl,
     "https://www.rtings.com/tv/tools/compare/lg-c6-oled-2026-vs-lg-b6-oled-2026/132977/136668"
   );
+  assert.equal(comp.items.length, 2);
   assert.equal(comp.usageScores.length, 1);
-  assert.equal(comp.usageScores[0].a.score, 8.8);
-  assert.equal(comp.usageScores[0].b.score, 8.2);
+  assert.equal(comp.usageScores[0].values[0].score, 8.8);
+  assert.equal(comp.usageScores[0].values[1].score, 8.2);
   assert.equal(comp.categories.length, 1);
   assert.equal(comp.categories[0].groups.length, 1);
   assert.equal(comp.categories[0].groups[0].items.length, 1);
-  assert.equal(comp.categories[0].groups[0].items[0].a.renderedValue, "1,350 cd/m\u00b2");
-  assert.equal(comp.categories[0].groups[0].items[0].b.renderedValue, "980 cd/m\u00b2");
+  assert.equal(
+    comp.categories[0].groups[0].items[0].values[0].renderedValue,
+    "1,350 cd/m\u00b2"
+  );
+  assert.equal(
+    comp.categories[0].groups[0].items[0].values[1].renderedValue,
+    "980 cd/m\u00b2"
+  );
+});
+
+test("buildMultiComparison aligns 3 products and omits 2-way compare URL", () => {
+  const revA = normalizeReview(
+    makeFixtureReview({
+      id: "1",
+      fullname: "TV A",
+      fullUrlPart: "tv-a",
+      usageScoreId: "u1",
+      perfScoreId: "p1",
+      usageScore: 8.8,
+      catId: "c1",
+      groupId: "g1",
+      itemId: "i1",
+    })
+  );
+  const revB = normalizeReview(
+    makeFixtureReview({
+      id: "2",
+      fullname: "TV B",
+      fullUrlPart: "tv-b",
+      usageScoreId: "u2",
+      perfScoreId: "p2",
+      usageScore: 7.9,
+      catId: "c2",
+      groupId: "g2",
+      itemId: "i2",
+    })
+  );
+  const revC = normalizeReview(
+    makeFixtureReview({
+      id: "3",
+      fullname: "TV C",
+      fullUrlPart: "tv-c",
+      usageScoreId: "u3",
+      perfScoreId: "p3",
+      usageScore: 6.5,
+      catId: "c3",
+      groupId: "g3",
+      itemId: "i3",
+    })
+  );
+
+  const comp = buildMultiComparison([revA, revB, revC], {
+    pricings: [{ typicalPrice: 1200 }, { typicalPrice: 900 }, { typicalPrice: 500 }],
+  });
+  assert.equal(comp.count, 3);
+  assert.equal(comp.sameSilo, true);
+  assert.equal(comp.rtingsCompareUrl, null);
+  assert.deepEqual(
+    comp.usageScores[0].values.map((v) => v.score),
+    [8.8, 7.9, 6.5]
+  );
+  assert.deepEqual(
+    comp.items.map((it) => it.pricing.typicalPrice),
+    [1200, 900, 500]
+  );
+  assert.equal(comp.categories[0].summaries.length, 3);
 });
 
 test("buildComparison handles mismatched silos without compare URL", () => {
@@ -328,6 +451,56 @@ test("scoreReviewText handles negations, intensifiers, Note disclaimers, and neu
   assert.deepEqual(neutral.matchedTerms, []);
 });
 
+test("scoreReviewText handles Hisense U6SF Pro and TCL QM9K motion/contrast edge cases", () => {
+  // Response Time
+  const rtHisense = scoreReviewText(
+    "Unfortunately, this TV has a very slow response time when watching content, and fast motion is extremely blurry. Unfortunately, enabling the high refresh rate mode actually makes it worse."
+  );
+  assert.ok(rtHisense.score !== null && rtHisense.score <= 3.5, `Got ${rtHisense.score}`);
+
+  // Contrast And Dark Details In Game Mode
+  const gmHisense = scoreReviewText(
+    "Switching to Game Mode has no impact on dark details or local dimming performance."
+  );
+  const gmTcl = scoreReviewText(
+    "There's no noticeable difference in dark scene performance when the TV is set to Game Master."
+  );
+  assert.ok(gmHisense.score >= 8.0 && gmTcl.score >= 8.0);
+  assert.equal(gmHisense.score, gmTcl.score);
+
+  // Stutter
+  const stutterHisense = scoreReviewText(
+    "Thanks to its slow response time, there's relatively little stutter on this TV. You'll still see some in very slow, panning shots, but it's minor."
+  );
+  const stutterTcl = scoreReviewText(
+    "The TCL QM9K has a good cinematic response time, which results in some noticeable stutter when watching 24p and 25p content. It's not as bad as OLED TVs, but it's still noticeable in slow panning shots."
+  );
+  assert.ok(stutterHisense.score >= 6.8, `Got ${stutterHisense.score}`);
+  assert.ok(!stutterTcl.matchedTerms.includes("bad"));
+
+  // Judder
+  const judderHisense = scoreReviewText(
+    "This TV removes judder from most content. The frame timing is slightly off with some European 25p content, but it's a very minor issue that most people won't even notice."
+  );
+  const judderTcl = scoreReviewText(
+    "The TV removes judder from all sources when watching movies or shows that are in 24p. The TV doesn't entirely remove judder from 25p content being sent via 60p, but frame times aren't too inconsistent, so motion is just a bit jittery. Fortunately, the TV removes 25p judder if you're using an external device."
+  );
+  assert.ok(judderHisense.score >= 7.5, `Got ${judderHisense.score}`);
+  assert.ok(judderTcl.score >= 7.5, `Got ${judderTcl.score}`);
+  assert.ok(!judderTcl.matchedTerms.includes("inconsistent"));
+
+  // Transition Artifacts
+  const taHisense = scoreReviewText(
+    "There are a few minor color artifacts in fast transitions, but they're not very noticeable. The edges of transitions are noticeably softer than the center, though."
+  );
+  const taTcl = scoreReviewText(
+    "The TCL QM9K has passable transitions when watching movies, shows, and sports. It does a good job of keeping colors pure during RGB transitions, but it's not perfect. Unfortunately, the TV does a bad job keeping the edges of fast-moving objects consistent with the center, leading to visible blurriness."
+  );
+  assert.ok(taHisense.score >= 6.5, `Got ${taHisense.score}`);
+  assert.ok(!taTcl.matchedTerms.includes("perfect"));
+  assert.ok(taTcl.score < taHisense.score, `Expected TCL < Hisense, got ${taTcl.score} vs ${taHisense.score}`);
+});
+
 test("normalizeReview & buildComparison prefer official scores and estimate locked ones", () => {
   const revOfficial = normalizeReview(
     makeFixtureReview({
@@ -337,14 +510,13 @@ test("normalizeReview & buildComparison prefer official scores and estimate lock
       usageScoreId: "u1",
       perfScoreId: "p1",
       usageScore: 9.1,
-      perfScore: null, // locked performance score, estimated from text
+      perfScore: null,
       catId: "c1",
       groupId: "g1",
       itemId: "i1",
     })
   );
 
-  // Override descriptions to test exact fallback behavior
   assert.equal(revOfficial.usageScores[0].effectiveScore, 9.1);
   assert.equal(revOfficial.usageScores[0].isEstimated, false);
   assert.equal(getScoreTier(9.1).label, "Excellent");
@@ -386,10 +558,10 @@ test("normalizeReview & buildComparison prefer official scores and estimate lock
   assert.ok(typeof revTextOnly.overallRating.score === "number");
 
   const comp = buildComparison(revOfficial, revTextOnly);
-  assert.ok(comp.overallRatings.a.score !== null);
-  assert.ok(comp.overallRatings.b.score !== null);
-  assert.ok(comp.categories[0].aSummary !== null);
-  assert.ok(comp.categories[0].bSummary !== null);
+  assert.ok(comp.items[0].overallRating.score !== null);
+  assert.ok(comp.items[1].overallRating.score !== null);
+  assert.ok(comp.categories[0].summaries[0] !== null);
+  assert.ok(comp.categories[0].summaries[1] !== null);
 
   const fallbackOverall = computeOverallRating({
     usageScores: [],
@@ -474,7 +646,7 @@ test("normalizePricing summarizes reviewed price, range, variants, and retailers
     ['42"', '48"', '65"']
   );
   assert.equal(pricing.skuOffers[2].isReviewed, true);
-  assert.equal(pricing.storeOffers.length, 2); // null Target price excluded
+  assert.equal(pricing.storeOffers.length, 2);
   assert.equal(pricing.storeOffers[0].store, "Amazon");
   assert.equal(pricing.storeOffers[1].store, "Best Buy");
 });
@@ -523,8 +695,8 @@ test("normalizePricing falls back to Under $ bracket when live prices are missin
     pricingA: fallbackPricing,
     pricingB: null,
   });
-  assert.equal(comp.pricing.a.fallbackBracket, "Under $1,500");
-  assert.equal(comp.pricing.b, null);
+  assert.equal(comp.items[0].pricing.fallbackBracket, "Under $1,500");
+  assert.equal(comp.items[1].pricing, null);
 });
 
 test("scoreReviewText scores fair/remarkable/fully compatible/no noticeable phrases accurately", () => {

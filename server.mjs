@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   RtingsError,
-  buildComparison,
+  buildMultiComparison,
   fetchBatchPrices,
   fetchReview,
   normalizePricing,
@@ -138,42 +138,46 @@ export function createServer() {
         const body = await readJsonBody(req);
         const cookie = getCookieFromRequest(req);
 
-        const [resolvedA, resolvedB] = await Promise.all([
-          resolveCompareSide(body?.a, "Model 1", cookie),
-          resolveCompareSide(body?.b, "Model 2", cookie),
-        ]);
+        const rawItems = Array.isArray(body?.items)
+          ? body.items
+          : body?.a != null || body?.b != null
+            ? [body.a, body.b]
+            : [];
 
-        const [rawA, rawB] = await Promise.all([
-          fetchReview(resolvedA.productId, { silo: resolvedA.silo, cookie }),
-          fetchReview(resolvedB.productId, { silo: resolvedB.silo, cookie }),
-        ]);
+        if (rawItems.length < 2 || rawItems.length > 5) {
+          throw new RtingsError(
+            "Please provide between 2 and 5 models to compare.",
+            400
+          );
+        }
 
-        const normA = normalizeReview(rawA);
-        const normB = normalizeReview(rawB);
+        const resolvedList = await Promise.all(
+          rawItems.map((side, index) =>
+            resolveCompareSide(side, `Model ${index + 1}`, cookie)
+          )
+        );
 
-        let pricingA = normalizePricing(normA.product, null);
-        let pricingB = normalizePricing(normB.product, null);
+        const rawReviews = await Promise.all(
+          resolvedList.map((resolved) =>
+            fetchReview(resolved.productId, { silo: resolved.silo, cookie })
+          )
+        );
+
+        const norms = rawReviews.map((raw) => normalizeReview(raw));
+        let pricings = norms.map((norm) => normalizePricing(norm.product, null));
         try {
           const priceMap = await fetchBatchPrices(
-            [normA.product.id, normB.product.id],
+            norms.map((norm) => norm.product.id),
             { countryId: "2", cookie }
           );
-          pricingA = normalizePricing(
-            normA.product,
-            priceMap.get(normA.product.id)
-          );
-          pricingB = normalizePricing(
-            normB.product,
-            priceMap.get(normB.product.id)
+          pricings = norms.map((norm) =>
+            normalizePricing(norm.product, priceMap.get(norm.product.id))
           );
         } catch (priceErr) {
           console.warn("Pricing fetch skipped:", priceErr?.message || priceErr);
         }
 
-        const comparison = buildComparison(normA, normB, {
-          pricingA,
-          pricingB,
-        });
+        const comparison = buildMultiComparison(norms, { pricings });
         sendJson(res, 200, comparison);
         return;
       }

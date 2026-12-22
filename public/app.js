@@ -1,5 +1,7 @@
 const COOKIE_STORAGE_KEY = "rtings_compare_cookie";
 const RTINGS_ORIGIN = "https://www.rtings.com";
+const MIN_MODELS = 2;
+const MAX_MODELS = 5;
 const ALLOWED_TAGS = new Set([
   "P",
   "UL",
@@ -15,10 +17,13 @@ const ALLOWED_TAGS = new Set([
 ]);
 
 const state = {
-  selection: { a: null, b: null },
+  slots: [
+    { value: "", selection: null },
+    { value: "", selection: null },
+  ],
   comparison: null,
   filterText: "",
-  hideBothLocked: false,
+  hideAllLocked: false,
 };
 
 const els = {
@@ -29,12 +34,8 @@ const els = {
   clearCookieBtn: document.getElementById("clearCookieBtn"),
   cookieStatusBadge: document.getElementById("cookieStatusBadge"),
   compareForm: document.getElementById("compareForm"),
-  modelA: document.getElementById("modelA"),
-  modelB: document.getElementById("modelB"),
-  dropdownA: document.getElementById("dropdownA"),
-  dropdownB: document.getElementById("dropdownB"),
-  selectedHintA: document.getElementById("selectedHintA"),
-  selectedHintB: document.getElementById("selectedHintB"),
+  modelInputs: document.getElementById("modelInputs"),
+  addModelBtn: document.getElementById("addModelBtn"),
   swapBtn: document.getElementById("swapBtn"),
   compareBtn: document.getElementById("compareBtn"),
   statusBanner: document.getElementById("statusBanner"),
@@ -164,6 +165,12 @@ function createEl(tag, className, text) {
   return el;
 }
 
+function wrapScroll(node) {
+  const wrap = createEl("div", "compare-scroll");
+  wrap.appendChild(node);
+  return wrap;
+}
+
 function formatDate(isoString) {
   if (!isoString) return "";
   const date = new Date(isoString);
@@ -191,9 +198,8 @@ function clearError() {
   els.errorBanner.textContent = "";
 }
 
-function updateSelectedHint(side) {
-  const sel = state.selection[side];
-  const hintEl = side === "a" ? els.selectedHintA : els.selectedHintB;
+function updateSelectedHint(slot, hintEl) {
+  const sel = slot.selection;
   if (sel) {
     const label = sel.silo ? `${sel.silo.toUpperCase()} \u00b7 ` : "";
     hintEl.textContent = `Selected: ${label}${sel.title} (#${sel.productId})`;
@@ -204,7 +210,7 @@ function updateSelectedHint(side) {
   }
 }
 
-function setupAutocomplete(side, inputEl, dropdownEl) {
+function setupAutocomplete(slot, inputEl, dropdownEl, hintEl) {
   let timer = null;
   let activeIndex = -1;
   let items = [];
@@ -265,9 +271,10 @@ function setupAutocomplete(side, inputEl, dropdownEl) {
   const pick = (index) => {
     const item = items[index];
     if (!item) return;
-    state.selection[side] = item;
+    slot.selection = item;
+    slot.value = item.title;
     inputEl.value = item.title;
-    updateSelectedHint(side);
+    updateSelectedHint(slot, hintEl);
     close();
   };
 
@@ -281,8 +288,9 @@ function setupAutocomplete(side, inputEl, dropdownEl) {
   };
 
   inputEl.addEventListener("input", () => {
-    state.selection[side] = null;
-    updateSelectedHint(side);
+    slot.value = inputEl.value;
+    slot.selection = null;
+    updateSelectedHint(slot, hintEl);
 
     const q = inputEl.value.trim();
     latestQuery = q;
@@ -330,31 +338,110 @@ function setupAutocomplete(side, inputEl, dropdownEl) {
   });
 }
 
-function buildPayloadSide(side, inputEl) {
-  const sel = state.selection[side];
-  if (sel && sel.productId) {
-    return { productId: sel.productId, silo: sel.silo || "tv" };
+function getSlotPlaceholder(index) {
+  const examples = [
+    "e.g. OLED65C6PUA, LG C4, or 132977",
+    "e.g. LG B6 OLED, QN65S90D, or 136668",
+    "e.g. TCL QM9K, Sony Bravia 9...",
+    "e.g. Samsung S95D, Hisense U8N...",
+    "e.g. LG G5 OLED, WH-1000XM6...",
+  ];
+  return examples[index] || "Model number, name, or ID";
+}
+
+function renderModelInputs() {
+  els.modelInputs.innerHTML = "";
+  const canRemove = state.slots.length > MIN_MODELS;
+
+  state.slots.forEach((slot, index) => {
+    const group = createEl("div", "input-group autocomplete-wrap");
+    const slotHeader = createEl("div", "slot-header");
+
+    const inputId = `modelInput${index}`;
+    const dropdownId = `dropdown${index}`;
+
+    const label = createEl("label", "field-label", `Model ${index + 1}`);
+    label.setAttribute("for", inputId);
+    slotHeader.appendChild(label);
+
+    if (canRemove) {
+      const removeBtn = createEl("button", "slot-remove-btn", "\u00d7");
+      removeBtn.type = "button";
+      removeBtn.title = `Remove Model ${index + 1}`;
+      removeBtn.setAttribute("aria-label", `Remove Model ${index + 1}`);
+      removeBtn.addEventListener("click", () => {
+        state.slots.splice(index, 1);
+        renderModelInputs();
+      });
+      slotHeader.appendChild(removeBtn);
+    }
+
+    group.appendChild(slotHeader);
+
+    const input = document.createElement("input");
+    input.id = inputId;
+    input.type = "text";
+    input.className = "input";
+    input.placeholder = getSlotPlaceholder(index);
+    input.value = slot.value;
+    input.required = true;
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-expanded", "false");
+    input.setAttribute("aria-controls", dropdownId);
+    group.appendChild(input);
+
+    const dropdown = createEl("ul", "autocomplete-list");
+    dropdown.id = dropdownId;
+    dropdown.setAttribute("role", "listbox");
+    dropdown.hidden = true;
+    group.appendChild(dropdown);
+
+    const hint = createEl("span", "selected-hint");
+    hint.hidden = true;
+    updateSelectedHint(slot, hint);
+    group.appendChild(hint);
+
+    setupAutocomplete(slot, input, dropdown, hint);
+    els.modelInputs.appendChild(group);
+  });
+
+  els.addModelBtn.disabled = state.slots.length >= MAX_MODELS;
+  els.addModelBtn.textContent =
+    state.slots.length >= MAX_MODELS ? `Max ${MAX_MODELS} models` : "+ Add model";
+}
+
+function buildPayloadItem(slot) {
+  if (slot.selection && slot.selection.productId) {
+    return {
+      productId: slot.selection.productId,
+      silo: slot.selection.silo || "tv",
+    };
   }
-  return { query: inputEl.value.trim() };
+  return { query: slot.value.trim() };
 }
 
 function syncUrlParams(comp) {
   const url = new URL(window.location.href);
-  if (comp?.products?.a?.id && comp?.products?.b?.id) {
-    url.searchParams.set("a", comp.products.a.id);
-    url.searchParams.set("b", comp.products.b.id);
+  const ids = (comp?.items || []).map((it) => it?.product?.id).filter(Boolean);
+  if (ids.length >= MIN_MODELS) {
+    url.searchParams.delete("a");
+    url.searchParams.delete("b");
+    url.searchParams.set("m", ids.join(","));
     window.history.replaceState({}, "", url.toString());
   }
 }
 
-async function runComparison(sideA, sideB) {
+async function runComparison(itemsPayload) {
   clearError();
-  setLoading(true);
+  setLoading(
+    true,
+    `Fetching RTINGS comparison data for ${itemsPayload.length} products\u2026`
+  );
   try {
     const res = await fetch("/api/compare", {
       method: "POST",
       headers: requestHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ a: sideA, b: sideB }),
+      body: JSON.stringify({ items: itemsPayload }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -363,7 +450,7 @@ async function runComparison(sideA, sideB) {
 
     state.comparison = data;
     state.filterText = "";
-    state.hideBothLocked = false;
+    state.hideAllLocked = false;
     syncUrlParams(data);
     renderComparison(data);
   } catch (err) {
@@ -386,6 +473,48 @@ function buildMatchedTermsTooltip(data) {
     return `Estimated from text: ${data.matchedTerms.map((t) => `"${t}"`).join(", ")}`;
   }
   return "Estimated from review text";
+}
+
+function getEffectiveScore(data) {
+  if (!data) return null;
+  if (typeof data.effectiveScore === "number") return data.effectiveScore;
+  if (typeof data.score === "number") return data.score;
+  return null;
+}
+
+function getWinnerIndices(numericValues) {
+  const winners = new Set();
+  const valid = numericValues.filter(
+    (v) => typeof v === "number" && Number.isFinite(v)
+  );
+  if (valid.length < 2) return winners;
+  const max = Math.max(...valid);
+  const min = Math.min(...valid);
+  if (max <= min) return winners;
+  numericValues.forEach((v, idx) => {
+    if (v === max) winners.add(idx);
+  });
+  return winners;
+}
+
+function getLowestPriceBadges(items) {
+  const prices = items.map((it) =>
+    typeof it?.pricing?.typicalPrice === "number" ? it.pricing.typicalPrice : null
+  );
+  const valid = prices.filter((p) => p !== null);
+  if (valid.length < 2) return items.map(() => null);
+  const min = Math.min(...valid);
+  const max = Math.max(...valid);
+  if (max - min < 1) return items.map(() => null);
+
+  return prices.map((p) => {
+    if (p === null || Math.abs(p - min) >= 0.01) return null;
+    if (valid.length === 2) {
+      const currency = items[0]?.pricing?.currency || "USD";
+      return `~${formatPrice(max - min, currency)} less`;
+    }
+    return "Lowest price";
+  });
 }
 
 function renderOverallRatingBlock(overallRating, isWinner) {
@@ -450,12 +579,12 @@ function formatPrice(amount, currency = "USD") {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency,
-    minimumFractionDigits: isWhole ? 0 : 0,
+    minimumFractionDigits: 0,
     maximumFractionDigits: isWhole ? 0 : 2,
   }).format(isWhole ? Math.round(amount) : amount);
 }
 
-function renderPricingBlock(pricing, cheaperDiff) {
+function renderPricingBlock(pricing, badgeText) {
   const box = createEl("div", "price-box");
 
   if (pricing && typeof pricing.typicalPrice === "number") {
@@ -478,14 +607,8 @@ function renderPricingBlock(pricing, cheaperDiff) {
       );
     }
 
-    if (typeof cheaperDiff === "number" && cheaperDiff >= 1) {
-      headlineRow.appendChild(
-        createEl(
-          "span",
-          "price-savings-badge",
-          `~${formatPrice(cheaperDiff, currency)} less`
-        )
-      );
+    if (badgeText) {
+      headlineRow.appendChild(createEl("span", "price-savings-badge", badgeText));
     }
     box.appendChild(headlineRow);
 
@@ -592,14 +715,15 @@ function renderPricingBlock(pricing, cheaperDiff) {
   return box;
 }
 
-function renderProductCard(product, overallRating, isWinner, pricing, cheaperDiff) {
+function renderProductCard(item, isRatingWinner, priceBadge) {
+  const { product, overallRating, pricing } = item;
   const card = createEl("article", "product-card");
-  const ratingBlock = renderOverallRatingBlock(overallRating, isWinner);
+  const ratingBlock = renderOverallRatingBlock(overallRating, isRatingWinner);
   if (ratingBlock) {
     card.appendChild(ratingBlock);
   }
   if (pricing) {
-    card.appendChild(renderPricingBlock(pricing, cheaperDiff));
+    card.appendChild(renderPricingBlock(pricing, priceBadge));
   }
   const top = createEl("div", "product-card-top");
 
@@ -631,13 +755,13 @@ function renderProductCard(product, overallRating, isWinner, pricing, cheaperDif
 
   if (Array.isArray(product.variantSkus) && product.variantSkus.length > 0) {
     const skuList = createEl("div", "sku-list");
-    product.variantSkus.slice(0, 8).forEach((sku) => {
+    product.variantSkus.slice(0, 6).forEach((sku) => {
       const label = sku.variation ? `${sku.name} (${sku.variation})` : sku.name;
       skuList.appendChild(createEl("span", "sku-chip", label));
     });
-    if (product.variantSkus.length > 8) {
+    if (product.variantSkus.length > 6) {
       skuList.appendChild(
-        createEl("span", "sku-chip", `+${product.variantSkus.length - 8} more`)
+        createEl("span", "sku-chip", `+${product.variantSkus.length - 6} more`)
       );
     }
     card.appendChild(skuList);
@@ -658,14 +782,7 @@ function renderProductCard(product, overallRating, isWinner, pricing, cheaperDif
   return card;
 }
 
-function getEffectiveScore(data) {
-  if (!data) return null;
-  if (typeof data.effectiveScore === "number") return data.effectiveScore;
-  if (typeof data.score === "number") return data.score;
-  return null;
-}
-
-function renderScoreSection(title, scoreRows, prodA, prodB) {
+function renderScoreSection(title, scoreRows, products) {
   if (!scoreRows || scoreRows.length === 0) return null;
 
   const card = createEl("section", "card");
@@ -676,17 +793,15 @@ function renderScoreSection(title, scoreRows, prodA, prodB) {
     const rowEl = createEl("div", "score-row");
     rowEl.appendChild(createEl("div", "score-row-title", row.name));
 
-    const scoreA = getEffectiveScore(row.a);
-    const scoreB = getEffectiveScore(row.b);
-    const bothNumeric = scoreA !== null && scoreB !== null;
-    const winnerA = bothNumeric && scoreA > scoreB;
-    const winnerB = bothNumeric && scoreB > scoreA;
+    const vals = (row.values || []).map((v) => getEffectiveScore(v));
+    const winners = getWinnerIndices(vals);
 
-    const pair = createEl("div", "score-pair");
-    [
-      { data: row.a, val: scoreA, product: prodA, isWinner: winnerA },
-      { data: row.b, val: scoreB, product: prodB, isWinner: winnerB },
-    ].forEach(({ data, val, product, isWinner }) => {
+    const grid = createEl("div", "score-pair");
+    (row.values || []).forEach((data, idx) => {
+      const val = vals[idx];
+      const product = products[idx];
+      const isWinner = winners.has(idx);
+
       const cell = createEl("div", isWinner ? "score-cell is-winner" : "score-cell");
       const head = createEl("div", "score-cell-head");
       head.appendChild(createEl("span", "score-cell-product", product.fullname));
@@ -731,10 +846,10 @@ function renderScoreSection(title, scoreRows, prodA, prodB) {
         cell.appendChild(desc);
       }
 
-      pair.appendChild(cell);
+      grid.appendChild(cell);
     });
 
-    rowEl.appendChild(pair);
+    rowEl.appendChild(wrapScroll(grid));
     list.appendChild(rowEl);
   }
 
@@ -757,9 +872,7 @@ function renderProsConsBox(items, kind) {
   const ul = createEl("ul", "pc-list");
   for (const item of items) {
     const li = document.createElement("li");
-    li.appendChild(
-      createEl("span", "pc-symbol", kind === "pros" ? "+" : "\u2212")
-    );
+    li.appendChild(createEl("span", "pc-symbol", kind === "pros" ? "+" : "\u2212"));
     const textWrap = document.createElement("div");
     textWrap.appendChild(sanitizeRtingsHtml(item.blurb));
     li.appendChild(textWrap);
@@ -770,21 +883,16 @@ function renderProsConsBox(items, kind) {
 }
 
 function renderProsConsSection(comp) {
-  const hasAny =
-    comp.pros.a.length ||
-    comp.pros.b.length ||
-    comp.cons.a.length ||
-    comp.cons.b.length;
+  const hasAny = comp.items.some(
+    (it) => (it.pros?.length || 0) > 0 || (it.cons?.length || 0) > 0
+  );
   if (!hasAny) return null;
 
   const card = createEl("section", "card");
   card.appendChild(createEl("h2", "section-title", "Pros & Cons"));
 
   const grid = createEl("div", "pros-cons-grid");
-  [
-    { product: comp.products.a, pros: comp.pros.a, cons: comp.cons.a },
-    { product: comp.products.b, pros: comp.pros.b, cons: comp.cons.b },
-  ].forEach(({ product, pros, cons }) => {
+  comp.items.forEach(({ product, pros, cons }) => {
     const col = createEl("div", "pc-column");
     col.appendChild(createEl("h3", "pc-col-title", product.fullname));
     col.appendChild(renderProsConsBox(pros, "pros"));
@@ -792,7 +900,7 @@ function renderProsConsSection(comp) {
     grid.appendChild(col);
   });
 
-  card.appendChild(grid);
+  card.appendChild(wrapScroll(grid));
   return card;
 }
 
@@ -845,9 +953,8 @@ function renderTestValueCell(cellData, isWinner) {
 function renderCategoriesList(container, comp) {
   container.innerHTML = "";
   const query = state.filterText.trim().toLowerCase();
-  const hideLocked = state.hideBothLocked;
-  const prodA = comp.products.a;
-  const prodB = comp.products.b;
+  const hideLocked = state.hideAllLocked;
+  const products = comp.items.map((it) => it.product);
 
   let renderedCount = 0;
 
@@ -857,16 +964,20 @@ function renderCategoriesList(container, comp) {
 
     for (const group of cat.groups || []) {
       const groupMatches = catMatches || (query && group.name.toLowerCase().includes(query));
-      const groupHasDesc = Boolean(group.a?.linkedDescription || group.b?.linkedDescription);
+      const groupHasDesc = (group.values || []).some((v) => Boolean(v?.linkedDescription));
 
       const visibleItems = (group.items || []).filter((item) => {
         if (query && !groupMatches && !item.name.toLowerCase().includes(query)) {
           return false;
         }
         if (hideLocked) {
-          const lockedOrEmptyA = !item.a || item.a.isLocked || (!item.a.renderedValue && !item.a.assetThumbUrl && item.a.score == null);
-          const lockedOrEmptyB = !item.b || item.b.isLocked || (!item.b.renderedValue && !item.b.assetThumbUrl && item.b.score == null);
-          if (lockedOrEmptyA && lockedOrEmptyB) {
+          const allLockedOrEmpty = (item.values || []).every(
+            (v) =>
+              !v ||
+              v.isLocked ||
+              (!v.renderedValue && !v.assetThumbUrl && v.score == null)
+          );
+          if (allLockedOrEmpty) {
             return false;
           }
         }
@@ -874,9 +985,7 @@ function renderCategoriesList(container, comp) {
       });
 
       const showGroup =
-        visibleItems.length > 0 ||
-        (!hideLocked && groupHasDesc && (!query || groupMatches)) ||
-        (groupHasDesc && (!query || groupMatches));
+        visibleItems.length > 0 || (groupHasDesc && (!query || groupMatches));
 
       if (showGroup) {
         matchingGroups.push({ group, items: visibleItems });
@@ -893,26 +1002,25 @@ function renderCategoriesList(container, comp) {
 
     const summary = createEl("summary", "category-summary");
     summary.appendChild(createEl("span", "category-summary-title", cat.name));
-    const catScoreA = getEffectiveScore(cat.aSummary);
-    const catScoreB = getEffectiveScore(cat.bSummary);
-    if (catScoreA !== null || catScoreB !== null) {
+    const summaries = cat.summaries || [];
+    const hasAnyCatScore = summaries.some((s) => getEffectiveScore(s) !== null);
+    if (hasAnyCatScore) {
       const scoreWrap = createEl("span", "category-summary-scores");
-      const pillA = createEl(
-        "span",
-        `summary-score-pill ${tierClass(cat.aSummary?.scoreLevel)}`,
-        catScoreA !== null ? catScoreA.toFixed(1) : "\u2014"
-      );
-      pillA.title = prodA.fullname;
-      const vs = createEl("span", "summary-score-vs", "vs");
-      const pillB = createEl(
-        "span",
-        `summary-score-pill ${tierClass(cat.bSummary?.scoreLevel)}`,
-        catScoreB !== null ? catScoreB.toFixed(1) : "\u2014"
-      );
-      pillB.title = prodB.fullname;
-      scoreWrap.appendChild(pillA);
-      scoreWrap.appendChild(vs);
-      scoreWrap.appendChild(pillB);
+      summaries.forEach((sum, idx) => {
+        if (idx > 0) {
+          scoreWrap.appendChild(
+            createEl("span", "summary-score-vs", comp.count === 2 ? "vs" : "\u00b7")
+          );
+        }
+        const sVal = getEffectiveScore(sum);
+        const pill = createEl(
+          "span",
+          `summary-score-pill ${tierClass(sum?.scoreLevel)}`,
+          sVal !== null ? sVal.toFixed(1) : "\u2014"
+        );
+        pill.title = products[idx]?.fullname || "";
+        scoreWrap.appendChild(pill);
+      });
       summary.appendChild(scoreWrap);
     }
     details.appendChild(summary);
@@ -922,12 +1030,13 @@ function renderCategoriesList(container, comp) {
       const groupBlock = createEl("div", "group-block");
       groupBlock.appendChild(createEl("h3", "group-title", group.name));
 
-      if (group.a?.linkedDescription || group.b?.linkedDescription) {
+      const hasGroupDesc = (group.values || []).some((v) =>
+        Boolean(v?.linkedDescription)
+      );
+      if (hasGroupDesc) {
         const descGrid = createEl("div", "group-desc-grid");
-        [
-          { data: group.a, product: prodA },
-          { data: group.b, product: prodB },
-        ].forEach(({ data, product }) => {
+        (group.values || []).forEach((data, idx) => {
+          const product = products[idx];
           const box = createEl("div", "group-desc-box");
           const header = createEl("div", "group-desc-header");
           header.appendChild(createEl("div", "group-desc-label", product.fullname));
@@ -954,7 +1063,7 @@ function renderCategoriesList(container, comp) {
           }
           descGrid.appendChild(box);
         });
-        groupBlock.appendChild(descGrid);
+        groupBlock.appendChild(wrapScroll(descGrid));
       }
 
       if (items.length > 0) {
@@ -962,9 +1071,10 @@ function renderCategoriesList(container, comp) {
         const table = createEl("table", "items-table");
         const thead = document.createElement("thead");
         const headRow = document.createElement("tr");
-        headRow.appendChild(createEl("th", "", "Test"));
-        headRow.appendChild(createEl("th", "", prodA.fullname));
-        headRow.appendChild(createEl("th", "", prodB.fullname));
+        headRow.appendChild(createEl("th", "test-name-head", "Test"));
+        products.forEach((product) => {
+          headRow.appendChild(createEl("th", "val-head", product.fullname));
+        });
         thead.appendChild(headRow);
         table.appendChild(thead);
 
@@ -972,12 +1082,13 @@ function renderCategoriesList(container, comp) {
         for (const item of items) {
           const tr = document.createElement("tr");
           tr.appendChild(createEl("td", "test-name-col", item.name));
-          const scoreA = typeof item.a?.score === "number" ? item.a.score : null;
-          const scoreB = typeof item.b?.score === "number" ? item.b.score : null;
-          const winnerA = scoreA !== null && scoreB !== null && scoreA > scoreB;
-          const winnerB = scoreA !== null && scoreB !== null && scoreB > scoreA;
-          tr.appendChild(renderTestValueCell(item.a, winnerA));
-          tr.appendChild(renderTestValueCell(item.b, winnerB));
+          const numericScores = (item.values || []).map((v) =>
+            typeof v?.score === "number" ? v.score : null
+          );
+          const winners = getWinnerIndices(numericScores);
+          (item.values || []).forEach((v, idx) => {
+            tr.appendChild(renderTestValueCell(v, winners.has(idx)));
+          });
           tbody.appendChild(tr);
         }
         table.appendChild(tbody);
@@ -1015,9 +1126,11 @@ function renderDetailedSection(comp) {
   const lockLabel = createEl("label", "checkbox-label");
   const lockCheckbox = document.createElement("input");
   lockCheckbox.type = "checkbox";
-  lockCheckbox.checked = state.hideBothLocked;
+  lockCheckbox.checked = state.hideAllLocked;
   lockLabel.appendChild(lockCheckbox);
-  lockLabel.appendChild(document.createTextNode("Hide rows where both values are locked"));
+  lockLabel.appendChild(
+    document.createTextNode("Hide rows where all values are locked")
+  );
 
   controls.appendChild(filterInput);
   controls.appendChild(lockLabel);
@@ -1032,7 +1145,7 @@ function renderDetailedSection(comp) {
     refresh();
   });
   lockCheckbox.addEventListener("change", () => {
-    state.hideBothLocked = lockCheckbox.checked;
+    state.hideAllLocked = lockCheckbox.checked;
     refresh();
   });
 
@@ -1042,36 +1155,28 @@ function renderDetailedSection(comp) {
 
 function renderComparison(comp) {
   els.results.innerHTML = "";
-  const prodA = comp.products.a;
-  const prodB = comp.products.b;
+  const items = comp.items || [];
+  const products = items.map((it) => it.product);
+  const count = items.length;
+
+  els.results.style.setProperty("--col-count", String(count));
+  els.results.classList.toggle("is-multi", count >= 3);
 
   // 1. Product headers
-  const ratingA = comp.overallRatings?.a || null;
-  const ratingB = comp.overallRatings?.b || null;
-  const hasBothOverall =
-    typeof ratingA?.score === "number" && typeof ratingB?.score === "number";
-  const winnerOverallA = hasBothOverall && ratingA.score > ratingB.score;
-  const winnerOverallB = hasBothOverall && ratingB.score > ratingA.score;
-
-  const pricingA = comp.pricing?.a || null;
-  const pricingB = comp.pricing?.b || null;
-  const hasBothPrices =
-    typeof pricingA?.typicalPrice === "number" &&
-    typeof pricingB?.typicalPrice === "number";
-  const priceDiff = hasBothPrices
-    ? pricingA.typicalPrice - pricingB.typicalPrice
-    : 0;
-  const cheaperDiffA = priceDiff <= -1 ? Math.abs(priceDiff) : 0;
-  const cheaperDiffB = priceDiff >= 1 ? priceDiff : 0;
+  const ratingWinners = getWinnerIndices(
+    items.map((it) =>
+      typeof it.overallRating?.score === "number" ? it.overallRating.score : null
+    )
+  );
+  const priceBadges = getLowestPriceBadges(items);
 
   const headersGrid = createEl("div", "product-headers");
-  headersGrid.appendChild(
-    renderProductCard(prodA, ratingA, winnerOverallA, pricingA, cheaperDiffA)
-  );
-  headersGrid.appendChild(
-    renderProductCard(prodB, ratingB, winnerOverallB, pricingB, cheaperDiffB)
-  );
-  els.results.appendChild(headersGrid);
+  items.forEach((item, idx) => {
+    headersGrid.appendChild(
+      renderProductCard(item, ratingWinners.has(idx), priceBadges[idx])
+    );
+  });
+  els.results.appendChild(wrapScroll(headersGrid));
 
   if (comp.rtingsCompareUrl) {
     const linkBar = createEl("div", "compare-link-bar");
@@ -1087,40 +1192,41 @@ function renderComparison(comp) {
 
   // 2. Notices
   if (!comp.sameSilo) {
+    const siloNames = products.map((p) => p.silo || "unknown").join(" vs ");
     els.results.appendChild(
       createEl(
         "div",
         "alert alert-warn",
-        `These products are from different RTINGS categories (${prodA.silo || "unknown"} vs ${prodB.silo || "unknown"}), so scores and test rows may not align.`
+        `These products are from different RTINGS categories (${siloNames}), so scores and test rows may not align.`
       )
     );
   }
 
-  if (!prodA.userHasAccess && !prodB.userHasAccess) {
+  if (products.every((p) => !p.userHasAccess)) {
     els.results.appendChild(
       createEl(
         "div",
         "alert alert-info",
-        "Official RTINGS numeric scores are locked for signed-out requests, so section scores and the general ratings above are estimated from RTINGS\u2019s review text (hover any Est. badge to see matched phrasing). You can still add your own RTINGS session cookie in Settings to view official numbers."
+        "Official RTINGS numeric scores and test photos are locked for signed-out requests, so section scores and the general ratings above are estimated from RTINGS\u2019s review text (hover any Est. badge to see matched phrasing). Duplicate RTINGS sample placeholder photos are hidden automatically. You can still add your own RTINGS session cookie in Settings to view official numbers and photos."
       )
     );
   }
 
   // Sticky model bar
   const stickyBar = createEl("div", "sticky-pair-bar");
-  stickyBar.appendChild(createEl("div", "sticky-pair-name", prodA.fullname));
-  stickyBar.appendChild(createEl("div", "sticky-pair-name", prodB.fullname));
-  els.results.appendChild(stickyBar);
+  products.forEach((product) => {
+    stickyBar.appendChild(createEl("div", "sticky-pair-name", product.fullname));
+  });
+  els.results.appendChild(wrapScroll(stickyBar));
 
   // 3. Usage & Performance scores
-  const usageSec = renderScoreSection("Usage Scores", comp.usageScores, prodA, prodB);
+  const usageSec = renderScoreSection("Usage Scores", comp.usageScores, products);
   if (usageSec) els.results.appendChild(usageSec);
 
   const perfSec = renderScoreSection(
     "Performance Scores",
     comp.performanceScores,
-    prodA,
-    prodB
+    products
   );
   if (perfSec) els.results.appendChild(perfSec);
 
@@ -1158,65 +1264,75 @@ function init() {
     setStoredCookie("");
   });
 
-  // Autocomplete
-  setupAutocomplete("a", els.modelA, els.dropdownA);
-  setupAutocomplete("b", els.modelB, els.dropdownB);
+  // Add model button
+  els.addModelBtn.addEventListener("click", () => {
+    if (state.slots.length >= MAX_MODELS) return;
+    state.slots.push({ value: "", selection: null });
+    renderModelInputs();
+    const newInput = document.getElementById(`modelInput${state.slots.length - 1}`);
+    if (newInput) newInput.focus();
+  });
 
-  // Swap button
+  // Swap button (reverse slot order)
   els.swapBtn.addEventListener("click", () => {
-    const tmpVal = els.modelA.value;
-    els.modelA.value = els.modelB.value;
-    els.modelB.value = tmpVal;
-
-    const tmpSel = state.selection.a;
-    state.selection.a = state.selection.b;
-    state.selection.b = tmpSel;
-    updateSelectedHint("a");
-    updateSelectedHint("b");
+    state.slots.reverse();
+    renderModelInputs();
   });
 
   // Example chips
   document.querySelectorAll(".chip-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const a = btn.dataset.a || "";
-      const b = btn.dataset.b || "";
-      state.selection.a = null;
-      state.selection.b = null;
-      els.modelA.value = a;
-      els.modelB.value = b;
-      updateSelectedHint("a");
-      updateSelectedHint("b");
-      runComparison({ query: a }, { query: b });
+      const models = (btn.dataset.models || "")
+        .split("|")
+        .map((m) => m.trim())
+        .filter(Boolean)
+        .slice(0, MAX_MODELS);
+      if (models.length < MIN_MODELS) return;
+      state.slots = models.map((m) => ({ value: m, selection: null }));
+      renderModelInputs();
+      runComparison(models.map((m) => ({ query: m })));
     });
   });
 
   // Form submit
   els.compareForm.addEventListener("submit", (e) => {
     e.preventDefault();
-    const sideA = buildPayloadSide("a", els.modelA);
-    const sideB = buildPayloadSide("b", els.modelB);
-    if (!sideA.productId && !sideA.query) {
-      showError("Please enter Model 1.");
+    const payload = state.slots.map(buildPayloadItem);
+    const missingIdx = payload.findIndex((p) => !p.productId && !p.query);
+    if (missingIdx !== -1) {
+      showError(`Please enter Model ${missingIdx + 1}.`);
       return;
     }
-    if (!sideB.productId && !sideB.query) {
-      showError("Please enter Model 2.");
-      return;
-    }
-    runComparison(sideA, sideB);
+    runComparison(payload);
   });
 
-  // Auto-load from URL query params ?a=<id>&b=<id>
+  // Auto-load from URL query params ?m=id1,id2,id3 or legacy ?a=id1&b=id2
   const params = new URLSearchParams(window.location.search);
+  const paramM = params.get("m")?.trim();
   const paramA = params.get("a")?.trim();
   const paramB = params.get("b")?.trim();
-  if (paramA && paramB) {
-    els.modelA.value = paramA;
-    els.modelB.value = paramB;
+
+  let initialModels = [];
+  if (paramM) {
+    initialModels = paramM
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, MAX_MODELS);
+  } else if (paramA && paramB) {
+    initialModels = [paramA, paramB];
+  }
+
+  if (initialModels.length >= MIN_MODELS) {
+    state.slots = initialModels.map((m) => ({ value: m, selection: null }));
+    renderModelInputs();
     runComparison(
-      /^\d+$/.test(paramA) ? { productId: paramA, silo: "tv" } : { query: paramA },
-      /^\d+$/.test(paramB) ? { productId: paramB, silo: "tv" } : { query: paramB }
+      initialModels.map((m) =>
+        /^\d+$/.test(m) ? { productId: m, silo: "tv" } : { query: m }
+      )
     );
+  } else {
+    renderModelInputs();
   }
 }
 

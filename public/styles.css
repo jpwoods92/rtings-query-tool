@@ -234,12 +234,54 @@ code {
   flex: 1 1 280px;
 }
 
-/* Search Form */
-.compare-form {
+/* Search Form (multi-item) */
+.compare-form-multi {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.model-inputs-grid {
   display: grid;
-  grid-template-columns: 1fr auto 1fr auto;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 12px;
   align-items: start;
+}
+
+.slot-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.slot-remove-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-light);
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1;
+  padding: 0 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.slot-remove-btn:hover {
+  color: var(--error-text);
+  background: var(--error-bg);
+}
+
+.form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.compare-btn-multi {
+  min-width: 120px;
 }
 
 .input-group {
@@ -479,11 +521,25 @@ code {
   letter-spacing: -0.01em;
 }
 
+/* Horizontal scroll container for 3-5 column comparisons */
+.compare-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
+
 /* Product Header Cards */
 .product-headers {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(var(--col-count, 2), minmax(0, 1fr));
   gap: 16px;
+}
+
+.results-section.is-multi .product-headers,
+.results-section.is-multi .sticky-pair-bar,
+.results-section.is-multi .score-pair,
+.results-section.is-multi .pros-cons-grid,
+.results-section.is-multi .group-desc-grid {
+  grid-template-columns: repeat(var(--col-count, 3), minmax(260px, 1fr));
 }
 
 .product-card {
@@ -572,7 +628,7 @@ code {
   top: 61px;
   z-index: 20;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(var(--col-count, 2), minmax(0, 1fr));
   gap: 16px;
   background: rgba(244, 246, 249, 0.94);
   backdrop-filter: blur(6px);
@@ -618,7 +674,7 @@ code {
 
 .score-pair {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(var(--col-count, 2), minmax(0, 1fr));
   gap: 14px;
 }
 
@@ -707,7 +763,7 @@ code {
 /* Pros & Cons */
 .pros-cons-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(var(--col-count, 2), minmax(0, 1fr));
   gap: 16px;
 }
 
@@ -889,7 +945,7 @@ code {
 
 .group-desc-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(var(--col-count, 2), minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -957,13 +1013,14 @@ code {
 }
 
 .items-table td.test-name-col {
-  width: 34%;
+  width: 28%;
+  min-width: 170px;
   font-weight: 500;
   color: var(--text);
 }
 
 .items-table td.val-col {
-  width: 33%;
+  min-width: 140px;
 }
 
 .items-table td.val-col.is-winner {
@@ -1310,24 +1367,19 @@ a.price-offer-chip:hover {
 
 /* Responsive */
 @media (max-width: 820px) {
-  .compare-form {
-    grid-template-columns: 1fr;
+  .form-actions {
+    justify-content: stretch;
   }
 
-  .swap-btn,
-  .compare-btn {
-    margin-top: 0;
+  .form-actions .btn {
+    flex: 1 1 auto;
   }
 
-  .swap-btn {
-    width: 100%;
-  }
-
-  .product-headers,
-  .score-pair,
-  .pros-cons-grid,
-  .group-desc-grid,
-  .sticky-pair-bar {
+  .results-section:not(.is-multi) .product-headers,
+  .results-section:not(.is-multi) .score-pair,
+  .results-section:not(.is-multi) .pros-cons-grid,
+  .results-section:not(.is-multi) .group-desc-grid,
+  .results-section:not(.is-multi) .sticky-pair-bar {
     grid-template-columns: 1fr;
   }
 

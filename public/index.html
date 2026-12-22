@@ -13,7 +13,7 @@
           <span class="brand-mark" aria-hidden="true">R</span>
           <div>
             <h1 class="brand-title">RTINGS Compare</h1>
-            <p class="brand-subtitle">Quick side-by-side lookup by model number, name, or product ID</p>
+            <p class="brand-subtitle">Compare 2&ndash;5 products side by side by model number, name, or product ID</p>
           </div>
         </div>
         <button
@@ -54,65 +54,35 @@
       </section>
 
       <section class="card search-card">
-        <form id="compareForm" class="compare-form" autocomplete="off">
-          <div class="input-group autocomplete-wrap">
-            <label for="modelA" class="field-label">Model 1</label>
-            <input
-              id="modelA"
-              name="modelA"
-              type="text"
-              class="input"
-              placeholder="e.g. OLED65C6PUA, LG C4, or 132977"
-              aria-autocomplete="list"
-              aria-expanded="false"
-              aria-controls="dropdownA"
-              required
-            />
-            <ul id="dropdownA" class="autocomplete-list" role="listbox" hidden></ul>
-            <span id="selectedHintA" class="selected-hint" hidden></span>
+        <form id="compareForm" class="compare-form-multi" autocomplete="off">
+          <div id="modelInputs" class="model-inputs-grid"></div>
+          <div class="form-actions">
+            <button id="addModelBtn" class="btn btn-ghost btn-sm" type="button">
+              + Add model
+            </button>
+            <button
+              id="swapBtn"
+              class="btn btn-ghost btn-sm"
+              type="button"
+              title="Reverse model order"
+            >
+              &#8644; Swap
+            </button>
+            <button id="compareBtn" class="btn btn-primary compare-btn-multi" type="submit">
+              Compare
+            </button>
           </div>
-
-          <button
-            id="swapBtn"
-            class="btn btn-icon swap-btn"
-            type="button"
-            title="Swap models"
-            aria-label="Swap models"
-          >
-            &#8644;
-          </button>
-
-          <div class="input-group autocomplete-wrap">
-            <label for="modelB" class="field-label">Model 2</label>
-            <input
-              id="modelB"
-              name="modelB"
-              type="text"
-              class="input"
-              placeholder="e.g. LG B6 OLED, QN65S90D, or 136668"
-              aria-autocomplete="list"
-              aria-expanded="false"
-              aria-controls="dropdownB"
-              required
-            />
-            <ul id="dropdownB" class="autocomplete-list" role="listbox" hidden></ul>
-            <span id="selectedHintB" class="selected-hint" hidden></span>
-          </div>
-
-          <button id="compareBtn" class="btn btn-primary compare-btn" type="submit">
-            Compare
-          </button>
         </form>
 
         <div class="examples-row">
           <span class="examples-label">Try:</span>
-          <button type="button" class="chip-btn" data-a="OLED65C6PUA" data-b="LG B6 OLED">
-            OLED65C6PUA vs LG B6 OLED
+          <button type="button" class="chip-btn" data-models="LG C6 OLED|LG B6 OLED|TCL QM9K">
+            LG C6 vs LG B6 vs TCL QM9K
           </button>
-          <button type="button" class="chip-btn" data-a="OLED65C4PUA" data-b="QN65S90D">
+          <button type="button" class="chip-btn" data-models="OLED65C4PUA|QN65S90D">
             OLED65C4PUA vs QN65S90D
           </button>
-          <button type="button" class="chip-btn" data-a="WH-1000XM5" data-b="Bose QC Ultra">
+          <button type="button" class="chip-btn" data-models="WH-1000XM5|Bose QC Ultra">
             WH-1000XM5 vs Bose QC Ultra
           </button>
         </div>
