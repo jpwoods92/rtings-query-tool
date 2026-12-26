@@ -732,3 +732,23 @@ test("scoreReviewText scores fair/remarkable/fully compatible/no noticeable phra
   );
   assert.equal(inTheBox.score, null);
 });
+
+test("scoreReviewText handles adverbs and Samsung S95H OLED brightness verdict", () => {
+  const s95hBrightness = scoreReviewText(
+    "The Samsung S95H is an exceptionally bright TV. Small bright highlights in HDR stand out extremely well. It struggles to maintain bright highlights for very long, though, so extended bright scenes can sometimes appear to dim over time, although this is extremely rare with real content. In SDR, it easily overcomes glare, and combined with its matte anti-reflective coating, visibility during the day isn't an issue."
+  );
+  assert.ok(
+    s95hBrightness.score >= 8.4,
+    `Expected Samsung S95H brightness >= 8.4, got ${s95hBrightness.score}`
+  );
+  assert.equal(s95hBrightness.label, "Excellent");
+  assert.ok(s95hBrightness.matchedTerms.includes("exceptionally"));
+
+  const notVeryWell = scoreReviewText("It performs not very well in bright rooms.");
+  assert.ok(notVeryWell.score < 5.0, `Expected < 5.0, got ${notVeryWell.score}`);
+  assert.ok(!notVeryWell.matchedTerms.includes("very well"));
+
+  const veryPoorly = scoreReviewText("It handles reflections very poorly.");
+  assert.ok(veryPoorly.score < 3.0, `Expected < 3.0, got ${veryPoorly.score}`);
+  assert.ok(!veryPoorly.matchedTerms.includes("poorly"));
+});
